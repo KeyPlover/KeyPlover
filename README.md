@@ -4,6 +4,12 @@
 
 **Experimental · synthetic credentials only.** KeyPlover runs stock Vaultwarden and OpenBao side by side. A workload receives one configuration while the personal vault stays locked. The lab tests changes, revocation and recovery by removing the entire source stack, then restoring both services in fresh containers.
 
+## Explore the interface
+
+![KeyPlover desktop lab showing a synthetic personal login with the password hidden](docs/vault.png)
+
+From this checkout, run `./kplo ui` in a private Linux desktop terminal. The [web walkthrough](WEB.md) covers sign-in, independent browser profiles, approvals and session revocation. This disposable UI has its own synthetic items and shares the project's review logic. It does not read or modify Vaultwarden or OpenBao.
+
 ## Try it
 
 Use Linux AMD64 with Python 3.10+ and local Docker Engine on a Unix socket. The host needs no additional Python packages.

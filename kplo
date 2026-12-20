@@ -418,12 +418,18 @@ def exercise_phase(web, environment, recovering, bundle, owner, spec):
 
 
 def main():
+    if sys.argv[1:] == ["ui"]:
+        from lab.web import launch
+
+        os.chdir(LAB.parent)
+        return launch()
     if sys.argv[1:2] == ["team"]:
         from lab.team import cli
 
         return cli(sys.argv[2:])
     parser = argparse.ArgumentParser(
-        description=__doc__, epilog="Use ./kplo team --help for collaborative review."
+        description=__doc__,
+        epilog="Use ./kplo ui for the isolated web lab or ./kplo team --help for collaborative review.",
     )
     parser.add_argument("command", choices=["pull", "validate", "plan", "demo"])
     parser.add_argument(

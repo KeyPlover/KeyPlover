@@ -25,6 +25,14 @@ The audit stores ordered UTC timestamps, actor, action, result and applicable re
 
 The [VM drill](RECOVERY.md#two-host-drill-with-disposable-virtual-machines) additionally trusts the local kernel, system tools, hypervisor and user who holds all three media. It transfers synthetic recipient keys and the temporary owner password on separate unencrypted tmpfs-backed disks. Never attach these disks to other machines or publish them. The VM build uses no host Docker socket inside the guests.
 
+## Browser lab
+
+The [interactive lab](WEB.md) starts a separate HTTPS listener on an ephemeral loopback port in a network namespace. The launcher checks for loopback only, drops namespace capabilities and uses temporary Chromium profiles with a per-run certificate key pin. Static files are allowlisted. API calls require the expected host, origin and JSON media type. Responses use a restrictive content security policy and disable caching.
+
+The server checks a salted scrypt password verifier and a six-digit TOTP for the current 30-second step. A successful step cannot be reused. Five failed attempts block that account for 60 seconds. Opaque random session cookies use Secure, HttpOnly and SameSite Strict. The server stores token digests and checks membership and expiry on every request. Session lists expose separate management IDs. Item and session operations check ownership in SQLite. An administrator can revoke a user without obtaining their personal items through the application.
+
+The operator controls both factors, browser profiles and server memory. This exercises MFA logic under a single trusted operator. It cannot establish independent factor custody. The lab stores generated login fields, passwords and authenticator seeds in plaintext in temporary memory-backed storage. It provides no end-to-end encryption or durable personal vault. The browser shares desktop facilities including the clipboard. Clipboard history, terminal scrollback, host swap and crash diagnostics can retain synthetic material. Never import real credentials. After an abrupt termination, inspect only the affected kp-web-* directory under /dev/shm and its Chromium processes before cleanup.
+
 ## Cleanup
 
 Normal exits, test failures and handled interrupts trigger cleanup by random run label. A host failure or SIGKILL can prevent cleanup. Inspect only the affected run using the printed name, for example `docker ps -a --filter label=keyplover.lab=RUN_NAME`. Stop and remove only the listed lab containers after checking their identities. An interrupted parent may also leave a kp-archive-* directory in the temporary directory or kp-custodians-* and kp-owner-* directories in /dev/shm. Confirm ownership and the affected run before removing any remnants. No persistent database or host port is required.

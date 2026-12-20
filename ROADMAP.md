@@ -13,7 +13,9 @@ The [research repository](https://github.com/KeyPlover/research) records the pro
 |Configuration collaboration|Verified [concurrent editing and revision review](CONFIGURATION.md#editing-and-reviewing-a-shared-draft), conflict handling, change requests, approval invalidation and approved execution.|
 |Next · recovery resilience|Test interrupted exports and independent physical infrastructure with externally retained recovery records and audit evidence.|
 |Authenticated team workflow|Verified generated workspace credentials, five permission sets, distinct reviewer thresholds, withdrawal, access revocation and recorded admission decisions. [Walkthrough](CONFIGURATION.md#synthetic-accounts-and-teams)|
-|Next · identity boundaries|Separate credential custody across users, test authenticated service sessions and retain audit evidence outside the workspace owner's control.|
+|Web sessions and MFA|Verified [private Chromium sessions](WEB.md), password and TOTP checks, replay rejection, timeouts, user-scoped items and session termination. Browser profiles share one trusted lab operator.|
+|Web interface|Verified search, favorites, generated logins, configuration review, team revocation and audit views in isolated Chromium. The personal item store is a temporary fixture.|
+|Next · identity boundaries|Separate authenticator custody across users and retain audit evidence outside the workspace owner's control. Evaluate a client-side vault integration against the existing locked-vault isolation checks.|
 |Hardening|Exercise additional platforms and service upgrades. Review incident procedures and obtain an independent security assessment before considering real data.|
 
 No production deployment or migration is scheduled.
