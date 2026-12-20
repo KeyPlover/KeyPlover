@@ -1,8 +1,7 @@
 "use strict";
 function setupHeader(step) {
-  const steps = ["Account", "Security", "Ready"];
-  return `<div class="setup-heading">${brand}<span>${icon("shield", 15)} Test workspace</span></div>
- <ol class="setup-track" aria-label="Setup progress">${steps.map((label, i) => `<li ${i + 1 === step ? 'aria-current="step"' : ""} class="${i + 1 < step ? "complete" : ""}"><span>${i + 1 < step ? "✓" : i + 1}</span>${label}</li>`).join("")}</ol>`;
+  return `<div class="setup-heading">${brand}<span>Step ${step} of 3</span></div>
+    <div class="setup-progress" role="progressbar" aria-label="Workspace setup" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${step}"></div>`;
 }
 
 function setupField(name, label, type, hint = "", max = 128) {

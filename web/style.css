@@ -1438,71 +1438,33 @@ textarea {
     0 20px 70px #0003,
     inset 0 1px #ffffff08;
 }
-.setup-heading,
-.setup-heading > span,
-.setup-track,
-.setup-track li,
-.setup-track li span {
+.setup-heading {
   display: flex;
   align-items: center;
-}
-.setup-heading {
   justify-content: space-between;
   gap: 8px;
 }
 .setup-heading > span {
   color: #b4bfce;
-  font-size: 12px;
-  gap: 6px;
-}
-.setup-heading > span svg {
-  color: #8cdabd;
-}
-.setup-track {
-  list-style: none;
-  padding: 0;
-  gap: 12px;
-  margin: 29px 0 26px;
-}
-.setup-track li {
-  gap: 7px;
-  color: #aab2c0;
-  font-size: 12px;
-  font-weight: 550;
-}
-.setup-track li:not(:last-child) {
-  flex: 1;
-}
-.setup-track li:not(:last-child)::after {
-  content: "";
-  height: 1px;
-  background: #464b57;
-  flex: 1;
-  margin-left: 5px;
-}
-.setup-track li span {
-  height: 22px;
-  width: 22px;
-  border-radius: 50%;
-  border: 1px solid #525967;
-  justify-content: center;
-  font-size: 11px;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.setup-track [aria-current] {
-  color: #f3f6ff;
+.setup-progress {
+  height: 3px;
+  margin: 21px 0 25px;
+  background: #40444d;
+  border-radius: 4px;
 }
-.setup-track [aria-current] span {
-  background: #286ee4;
-  color: white;
-  border-color: #528bf0;
-  box-shadow: 0 0 0 3px #397ef024;
+.setup-progress::before {
+  content: "";
+  display: block;
+  height: 100%;
+  width: 33.333%;
+  background: #8ce2c4;
+  border-radius: inherit;
 }
-.setup-track .complete span {
-  color: #98ebce;
-  background: #20463e;
-  border-color: #326258;
-}
+.setup-progress[aria-valuenow="2"]::before { width: 66.667%; }
+.setup-progress[aria-valuenow="3"]::before { width: 100%; }
 .desk .onboarding h1 {
   margin: 0 0 7px;
   font-size: clamp(21px, 4vw, 25px);
@@ -1566,17 +1528,6 @@ textarea {
   text-align: center;
 }
 @media (max-width: 415px) {
-  .setup-track {
-    gap: 6px;
-    margin: 22px 0;
-  }
-  .setup-track li {
-    gap: 4px;
-    font-size: 11px;
-  }
-  .setup-track li:not(:last-child)::after {
-    margin-left: 0;
-  }
   .setup-heading > span {
     font-size: 11px;
   }
@@ -1587,14 +1538,5 @@ textarea {
   .desk .setup-heading .brand {
     font-size: 17px;
     gap: 7px;
-  }
-}
-@media (max-width: 350px) {
-  .setup-heading > span {
-    display: none;
-  }
-  .setup-track li span {
-    width: 19px;
-    height: 19px;
   }
 }

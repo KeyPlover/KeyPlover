@@ -137,6 +137,9 @@ def custom(db, raw, a, b):
         return {}, sessions.start_session(db, name, now, raw)
     sid, name, role = sessions.session(db, raw, now)
     require(b.get("session") == sid, "Session ended")
+    if a == "close-vault":
+        db.execute("DELETE FROM passes WHERE sid=?", (sid,))
+        return {}, None
     if a == "pass":
         code = secrets.token_urlsafe(32)
         db.execute("DELETE FROM passes WHERE expires<=?", (now,))
@@ -172,7 +175,7 @@ def api(raw, a, body):
     # All account lookup paths share one identity, challenge and lockout bucket.
     if a in ("prepare", "login", "key-begin") and "name" in body:
         body = {**body, "name": access.account_name(body["name"])}
-    if a in ("welcome", "prepare", "finish", "pass", "invite", "create"):
+    if a in ("welcome", "prepare", "finish", "pass", "close-vault", "invite", "create"):
         with team.transaction(DB) as db:
             return custom(db, raw, a, body)
     result, cookie = sessions.request(DB, raw, a, body, "https://" + HOST)
@@ -220,6 +223,9 @@ class Web(Handler):
                 v = v.replace(
                     "frame-ancestors 'none'", "frame-ancestors https://" + HOST
                 )
+        if k == "Set-Cookie" and self.headers.get("Host") == VAULT:
+            # Drop prior registration client state on this dedicated origin.
+            super().send_header("Clear-Site-Data", '"storage", "cache"')
         super().send_header(k, v)
 
     def cookie(self):

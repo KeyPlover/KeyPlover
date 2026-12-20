@@ -28,8 +28,17 @@ async function api(action, body = {}) {
   if (!response.ok) throw Error(value.error || "Request unavailable");
   return value;
 }
-function closeVault(next = "vault") {
-  $("#personal").remove();
+async function closeVault(next = "vault") {
+  const frame = $("#personal");
+  if (!frame) return;
+  frame.remove();
+  if (window.studio && data) {
+    try {
+      await api("close-vault");
+    } catch {
+      // Expired sessions already invalidate their grants.
+    }
+  }
   history.replaceState(null, "", next === "vault" ? "/" : "/#" + next);
   location.reload();
 }
@@ -77,18 +86,21 @@ function input(name, label, value, max, type = "text") {
 const nav = (key, label, count = "") =>
   `<button data-a="nav:${key}" class="${view === key ? "active" : ""}" ${view === key ? 'aria-current="page"' : ""}>${icon(key)}${label}<span class="count">${count}</span></button>`;
 async function openVault(route) {
+  const isolated = "credentialless" in HTMLIFrameElement.prototype;
+  if (!isolated && !window.studio)
+    throw Error("Use Chromium with isolated frame support.");
   const target = window.studio
     ? "https://127.0.0.1:8443/gate#" + (await api("pass")).ticket + "." + route
     : "https://127.0.0.1:8443/" +
       (route === "login" ? "kp/index.html" : "#/register");
-  if (!("credentialless" in HTMLIFrameElement.prototype))
-    throw Error("Use Chromium with isolated frame support.");
+  if (new URL(target).origin === location.origin)
+    throw Error("The vault needs a separate origin.");
   $(".shell").classList.add("focused");
   $(".workspace").innerHTML =
     (route === "login"
       ? `<div class="vault-return">${btn("menu", "menu", "Workspace menu")}<button data-a="closeVault" title="Close vault and return to workspace" aria-label="Close vault">${brand}${icon("back", 16)}</button></div>`
       : `<header><div class="row">${btn("menu", "menu", "Menu", "icon")}${brand}<span class="vaultLabel">Personal vault</span></div><button class="border" data-a="closeVault">${icon("lock")} Close setup</button></header>`) +
-    `<iframe id="personal" credentialless referrerpolicy="no-referrer" title="KeyPlover personal vault" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms" src="${target}"></iframe>`;
+    `<iframe id="personal" ${isolated ? "credentialless" : ""} referrerpolicy="no-referrer" title="KeyPlover personal vault" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms" src="${target}"></iframe>`;
 }
 function shell() {
   if (!data) return;
@@ -135,7 +147,7 @@ const actionButton = (action, label, cls = "border") =>
   `<button class="${cls}" data-a="${action}">${label}</button>`;
 function page() {
   if (view === "vault")
-    return `<div class="card unlock"><span class="mark big key">${icon("key")}</span><p class="eyebrow">Personal · Vaultwarden</p><h1>Your personal vault</h1><p class="muted">Create your test account in Vaultwarden, then close setup and open your logins here. Use a separate, invented master password.</p><div class="row wrap"><button class="primary" data-a="openVault">Open vault ${icon("key", 16)}</button><button class="border" data-a="registerVault">Create test vault</button></div><p class="foot">Closing the vault ends this view. Vault activity won’t extend the five-minute workspace timer.</p></div>`;
+    return `<div class="card unlock"><span class="mark big key">${icon("key")}</span><p class="eyebrow">Personal · Vaultwarden</p><h1>Your personal vault</h1><p class="muted">New here? Create a vault with a test email and a separate master password. Then close setup and choose Open vault.</p><div class="row wrap"><button class="primary" data-a="registerVault">Create personal vault</button><button class="border" data-a="openVault">Open vault ${icon("key", 16)}</button></div><p class="foot">Closing the vault ends this view. Vault activity won’t extend the five-minute workspace timer.</p></div>`;
   const p = data.project,
     can = (a) => data.permissions.includes(a);
   const heading = (h, t) => `<h1>${h}</h1><p class="muted">${t}</p>`;

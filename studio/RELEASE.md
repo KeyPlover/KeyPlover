@@ -1,9 +1,11 @@
-# KeyPlover Studio 0.2.0-alpha.1
+# KeyPlover Studio 0.2.0-alpha.2
 
-December 20, 2026 · Private synthetic trial
+This pre-release is for isolated testing with synthetic credentials only.
 
-- Owner and invitation setup now accept mixed-case ASCII account names. Leading and trailing spaces are trimmed. Login, security key enrollment and recovery use the same lowercase account identity. Existing accounts retain their IDs and permissions.
-- Setup presents account, security and completion as a three-step process. Each field reports its own validation errors.
-- Workspace passwords remain case-sensitive and require at least 16 characters. Personal vault credentials and encryption are unchanged.
+- Setup now shows a compact step count and a single progress bar.
+- Studio can open and create personal vaults in Firefox. Chromium retains its credentialless frame. Both paths use the separate vault origin, sandbox and session-bound access checks.
+- Closing the vault revokes vault grants for that workspace session, including other tabs.
 
-Use Chromium on the paired installation computer for initial setup. The personal vault requires credentialless iframe support. No database migration or reset is required.
+Use dedicated sibling HTTPS hosts and a separate browser profile per tester. Firefox uses normal origin storage. See the [Studio guide](README.md) for deployment requirements. The loopback lab still requires Chromium.
+
+No database migration or reset is needed. After an upgrade, sign in again with your existing workspace account and authenticator. Choose **Create personal vault** once with a separate synthetic email and master password. Then close setup and choose **Open vault**.
