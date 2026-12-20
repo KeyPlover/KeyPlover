@@ -71,7 +71,7 @@ function signedOut() {
         : method === "recover"
           ? '<label class="fieldlabel" for="code">One-time recovery code</label><input id="code" name="code" type="password" maxlength="64" required><small>Connect a replacement key. This signs out every session and retires ALL previous keys. If you have a spare, sign in with it instead.</small>'
           : '<p class="muted">Connect your security key and follow the browser prompt.</p>';
-    $("#login button").textContent = reset
+    $("#login .primary").textContent = reset
       ? "Reset with security key"
       : method === "recover"
         ? "Register replacement key"
@@ -197,7 +197,9 @@ function page() {
           ),
         )
         .join("") +
-      '</div><p class="eyebrow">Account security</p><div class="card">' +
+      "</div>" +
+      (window.studio?.passkeyRows(row) || "") +
+      '<p class="eyebrow">Account security</p><div class="card">' +
       row(
         data.keys.length ? "Security key" : "Authenticator code",
         data.keys.length
@@ -498,6 +500,8 @@ document.addEventListener("click", async (e) => {
   }
   const [a, v] = button.dataset.a.split(":");
   try {
+    if (window.studio && data && ["pkAdd", "pkRemove"].includes(a))
+      return window.studio.managePasskey(a, v);
     if (a === "kit" && window.studio && data)
       return emergencyKit(data.name, data.keys.length > 0);
     if (a === "done") {

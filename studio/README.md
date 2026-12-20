@@ -20,6 +20,12 @@ On that computer open the HTTPS workspace in Firefox or Chromium, choose the own
 
 After verification the native KeyPlover form opens automatically. Choose a synthetic email and a distinct vault master password of at least 16 characters, or unlock an existing personal vault. The browser generates the account keys and verifies the new login before opening the Emergency Kit. Choose Print or save as PDF, then Enter my vault. The sheet leaves the vault email blank so it never needs to cross into the workspace. A reload resumes the unfinished step after sign-in. If the account was already created, choose I already have a vault. Existing workspace members can start from Personal vault → Create personal vault. The custom client supports PBKDF2 logins without an additional Vaultwarden second factor. Configure workspace MFA in KeyPlover. Use Team to invite a separate reviewer and Projects to create the single development project. No production secret service is connected.
 
+## Workspace passkeys
+
+Sign in with a workspace password and authenticator code or registered security key. Within five minutes open Sessions → Add passkey, name the credential, confirm the workspace password and follow both browser prompts. Sign out and choose Sign in with a passkey. The device must support discoverable credentials and user verification. The browser must support the WebAuthn JSON methods. Keep your password and second factor available for fallback and management. Each workspace account can register up to five passkeys.
+
+A passkey signs you into the workspace only. The personal vault still requires its own master password. Remove a passkey in Sessions to invalidate its workspace sessions, then remove the saved copy from the device. Password reset, lost-key recovery and account revocation retire passkeys. Restoring an older database may bring back retired credentials. Reconcile revocations offline before reconnecting a restored instance. WebAuthn credentials are tied to the workspace hostname.
+
 ## Operations
 
 Application restart invalidates sessions. Preserve all state directories together, including the independent authenticator and vault data. Stop writers before a cold backup. A restart check does not verify disaster recovery. Before retiring a proxy route, preserve the current configuration and remove only the two trial hosts. Never reuse rehearsal data for the first owner.

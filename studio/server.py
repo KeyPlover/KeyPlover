@@ -20,6 +20,7 @@ from lab.channel import call
 from lab.common import Failure, require
 from lab.profiles import load
 from lab.web import Handler, LocalServer
+from studio import passkeys
 
 DB = Path("/data/workspace.db")
 HOST = os.environ["WORKSPACE_HOST"]
@@ -36,6 +37,7 @@ def initialize():
             db.execute(
                 "CREATE TABLE IF NOT EXISTS onboarding(name TEXT PRIMARY KEY, step TEXT)"
             )
+            passkeys.setup(db)
             db.execute("DELETE FROM sessions")
             db.execute("DELETE FROM challenges")
             db.execute("DELETE FROM passes")
@@ -45,6 +47,7 @@ def initialize():
     with team.transaction(path, True) as db:
         access.schema(db, "dev")
         sessions.schema(db)
+        passkeys.setup(db)
         db.execute(
             "CREATE TABLE revisions(id INTEGER PRIMARY KEY,env TEXT,body TEXT,fingerprint TEXT,author TEXT)"
         )
@@ -183,6 +186,8 @@ def custom(db, raw, a, b):
 
 
 def api(raw, a, body):
+    if a.startswith("passkey-"):
+        return passkeys.request(DB, "https://" + HOST, raw, a, body)
     # All account lookup paths share one identity, challenge and lockout bucket.
     if a in ("prepare", "login", "key-begin") and "name" in body:
         body = {**body, "name": access.account_name(body["name"])}
@@ -206,6 +211,7 @@ def api(raw, a, body):
                 "SELECT step FROM onboarding WHERE name=?", (result["name"],)
             ).fetchone()
             result["setup"] = row[0] if row else None
+            result["passkeys"] = passkeys.inventory(db, result["name"])
     if result.get("project"):
         with team.transaction(DB) as db:
             result["project"]["title"] = db.execute(

@@ -73,12 +73,114 @@ window.studio = {
     const { first } = await api("welcome");
     if (!$("#login")) return;
     if (first) return this.join(true);
+    if ($("#passkey-login")) return;
+    $("#login .muted").outerHTML =
+      `<button id="passkey-login" class="border" type="button">${icon("key", 19)} Sign in with a passkey</button><div class="pk-divider">or use your password</div>`;
+    const login = $("#login"),
+      pk = $("#passkey-login");
+    pk.onclick = async () => {
+      if (login.querySelector(".primary").disabled) return;
+      const fields = [...login.elements].filter((el) => !el.disabled);
+      fields.forEach((el) => (el.disabled = true));
+      const error = login.querySelector(".error");
+      error.textContent = "";
+      try {
+        await this.passkey("login", {});
+        if (login.isConnected) await change("state");
+      } catch (err) {
+        error.textContent = err.message;
+      } finally {
+        fields.forEach((el) => (el.disabled = false));
+      }
+    };
     const el = document.createElement("button");
     el.type = "button";
     el.className = "border";
     el.textContent = "Join with an invitation";
     el.onclick = () => this.join(false);
     $("#login .primary").after(el);
+  },
+  async passkey(action, fields) {
+    if (
+      action !== "remove" &&
+      (!window.PublicKeyCredential?.parseRequestOptionsFromJSON ||
+        !PublicKeyCredential.parseCreationOptionsFromJSON ||
+        !PublicKeyCredential.prototype.toJSON)
+    )
+      throw Error(
+        "This browser does not support passkey sign-in. Use your password and second factor.",
+      );
+    const run = epoch;
+    let result = await api("passkey-" + action, fields);
+    while (result.ticket) {
+      const { ticket, stage, publicKey } = result;
+      if (stage === "confirm")
+        modal.querySelector(".muted").textContent =
+          "Verify your new passkey once more to finish.";
+      let credential;
+      try {
+        credential =
+          stage === "register"
+            ? await navigator.credentials.create({
+                publicKey:
+                  PublicKeyCredential.parseCreationOptionsFromJSON(publicKey),
+              })
+            : await navigator.credentials.get({
+                publicKey:
+                  PublicKeyCredential.parseRequestOptionsFromJSON(publicKey),
+              });
+      } catch {
+        throw Error(
+          action === "login"
+            ? "Passkey unavailable or cancelled. Sign in with your password to add one in Sessions."
+            : "Passkey setup was cancelled or unavailable. Try again.",
+        );
+      }
+      if (run !== epoch || (action === "add" && !modal.open))
+        throw Error("Session changed");
+      result = await api("passkey-finish", {
+        ticket,
+        credential: credential.toJSON(),
+      });
+    }
+  },
+  passkeyRows(row) {
+    return (
+      '<p class="eyebrow">Passkeys</p><div class="card">' +
+      row(
+        "Passwordless sign-in",
+        "Use your device to sign in to this workspace. Your personal vault stays locked.",
+        actionButton("pkAdd", "Add passkey", "primary"),
+      ) +
+      (data.passkeys || [])
+        .map((k) =>
+          row(
+            k.label,
+            "Added " + time(k.created),
+            actionButton("pkRemove:" + k.id, "Remove", "border danger"),
+          ),
+        )
+        .join("") +
+      "</div>"
+    );
+  },
+  managePasskey(action, target) {
+    const add = action === "pkAdd",
+      title = add ? "Add passkey" : "Remove passkey";
+    const key = data.passkeys?.find((k) => k.id === target);
+    modal.innerHTML = `<form autocomplete="off"><div class="between"><h2>${title}</h2><button class="icon" type="button" aria-label="Close" data-a="close">${icon("close")}</button></div>
+    <p class="muted">${add ? "Choose a name you’ll recognize. Your device will ask you to verify twice." : "Removing " + esc(key.label) + " signs out its sessions. Delete the saved passkey on your device separately."} Sign in with your password and second factor within five minutes of this change.</p>
+    ${add ? input("label", "Passkey name", "", 48) : ""}${input("password", "Workspace password", "", 128, "password")}
+    <p class="error" role="alert"></p><button class="primary">${title}</button></form>`;
+    const form = modal.querySelector("form");
+    this.submit(form, async (fields) => {
+      form.elements.password.value = "";
+      await this.passkey(add ? "add" : "remove", { ...fields, target });
+      modal.close();
+      await change("state");
+      toast(add ? "Passkey added" : "Passkey removed");
+    });
+    modal.showModal();
   },
   join(first) {
     document.title = first ? "Set up KeyPlover" : "Join KeyPlover";

@@ -1573,3 +1573,29 @@ textarea {
 .kit-stage .kit-summary strong {
   color: #8ce2c4;
 }
+.desk #login #passkey-login {
+  margin: 18px 0;
+  width: 100%;
+  min-height: 44px;
+  color: #bcd9ff;
+  background: #243650;
+  border-color: #476997;
+  gap: 9px;
+}
+.desk #login #passkey-login:hover {
+  background: #2c4363;
+}
+.pk-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: #acb6c8;
+}
+.pk-divider::before,
+.pk-divider::after {
+  content: "";
+  height: 1px;
+  flex: 1;
+  background: #424752;
+}

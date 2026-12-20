@@ -127,7 +127,7 @@ def ceremony(db, body, now, origin, raw, action):
     ticket = body.get("ticket")
     require(isinstance(ticket, str), ERROR)
     row = db.execute(
-        "DELETE FROM challenges WHERE ticket=? RETURNING name,purpose,sid,state",
+        "DELETE FROM challenges WHERE ticket=? AND purpose NOT LIKE 'pk-%' RETURNING name,purpose,sid,state",
         (digest(ticket),),
     ).fetchone()
     require(row, ERROR)
