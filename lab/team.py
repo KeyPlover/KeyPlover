@@ -1,19 +1,18 @@
-"""Transactional review of a synthetic environment. Actors are local test roles."""
+"""Transactional review of a synthetic environment. Credentials are generated locally."""
 
 import argparse
 import copy
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
 
+from .access import MINIMUM, TEAMS, active, authorized, bootstrap, log, manage
 from .common import Failure, digest, require
 from .profiles import ENVIRONMENTS, changes, load, report, validate
 from .recovery import write_once
-
-EDITORS = ("alice", "bob")
-REVIEWERS = ("casey", "drew")
 
 
 @contextmanager
@@ -84,7 +83,7 @@ def events(db, number):
 
 
 def edit(db, base, actor, proposal):
-    require(actor in EDITORS, "editor required")
+    require(active(db, actor, "editors"), "editor required")
     head, env, current, _ = revision(db)
     _, _, original, _ = revision(db, base)
     validate(proposal)
@@ -109,19 +108,70 @@ def edit(db, base, actor, proposal):
     return head + 1
 
 
+def decision(db, number):
+    _, env, _, author = revision(db, number)
+    required = db.execute("SELECT quorum FROM policy WHERE env=?", (env,)).fetchone()[0]
+    require(MINIMUM[env] <= required <= 2, "invalid policy")
+    reviewed = set()
+    votes = set()
+    submitted = False
+    rejected = False
+    for actor, action in events(db, number):
+        if action == "submit" and actor == author:
+            submitted = True
+        elif action == "policy":
+            reviewed.clear()
+            votes.clear()
+        elif action == "request-changes":
+            rejected = True
+        elif action == "withdraw":
+            reviewed.discard(actor)
+            votes.discard(actor)
+        elif actor != author and active(db, actor, "reviewers"):
+            if action == "review":
+                reviewed.add(actor)
+            elif action == "approve" and actor in reviewed:
+                votes.add(actor)
+    if not active(db, author, "editors"):
+        state = "author inactive"
+    elif rejected:
+        state = "changes requested"
+    elif not submitted:
+        state = "draft"
+    elif len(votes) >= required:
+        state = "approved"
+    else:
+        state = "pending"
+    return {
+        "status": state,
+        "required": required,
+        "approvals": sorted(votes),
+        "reviewed": sorted(reviewed),
+    }
+
+
 def transition(db, number, actor, action):
     head, env, spec, author = revision(db)
     require(number == head, "stale revision")
-    history = events(db, head)
-    state = history[-1][1]
+    status = decision(db, number)
+    state = status["status"]
     if action == "submit":
         require(actor == author and state == "draft", "author and new draft required")
     else:
-        require(actor in REVIEWERS and actor != author, "independent reviewer required")
-        require(state in ("submit", "review"), "review is closed")
-        require(action in ("review", "request-changes", "approve"), "invalid decision")
-        if action != "review":
-            require((actor, "review") in history, "review this revision first")
+        require(
+            active(db, actor, "reviewers") and actor != author,
+            "independent reviewer required",
+        )
+        if action == "withdraw":
+            require(actor in status["approvals"], "no active vote")
+        else:
+            require(state == "pending", "review is closed")
+            require(
+                action in ("review", "request-changes", "approve"), "invalid decision"
+            )
+            require(actor not in status["approvals"], "already approved")
+            if action != "review":
+                require(actor in status["reviewed"], "review this revision first")
     record(db, head, actor, action)
     preview = report(spec, env)
     if head > 1:
@@ -131,23 +181,17 @@ def transition(db, number, actor, action):
     return preview
 
 
-def approved(path, number, environment):
-    with transaction(path) as db:
-        head, env, spec, author = revision(db)
+def approved(path, number, environment, credential):
+    with (
+        transaction(path) as db,
+        authorized(db, credential, "admit", number, environment),
+    ):
+        head, env, spec, _ = revision(db)
         require(
             (number, environment) == (head, env),
             "wrong approval scope or stale revision",
         )
-        history = events(db, head)
-        who, status = history[-1]
-        require(
-            status == "approve"
-            and who in REVIEWERS
-            and who != author
-            and (who, "review") in history
-            and (author, "submit") in history,
-            "approval required",
-        )
+        require(decision(db, head)["status"] == "approved", "approval required")
         return spec
 
 
@@ -158,36 +202,91 @@ def cli(argv):
     init = sub.add_parser("init")
     init.add_argument("--environment", required=True, choices=ENVIRONMENTS)
     init.add_argument("--spec", required=True, type=Path)
-    sub.add_parser("history")
+    init.add_argument("--directory", required=True, type=Path)
     for action in (
+        "history",
+        "status",
+        "audit",
+        "members",
+        "enroll",
+        "revoke",
+        "policy",
         "checkout",
         "edit",
         "submit",
         "review",
         "request-changes",
         "approve",
+        "withdraw",
     ):
         cmd = sub.add_parser(action)
-        cmd.add_argument("--revision", type=int, required=True)
+        cmd.add_argument("--credential", type=Path, required=True)
+        if action in ("enroll", "revoke"):
+            cmd.add_argument("--member", required=True)
+        if action == "enroll":
+            cmd.add_argument(
+                "--team", required=True, choices=sorted(set(TEAMS) - {"admins"})
+            )
+            cmd.add_argument("--directory", required=True, type=Path)
+        if action == "policy":
+            cmd.add_argument("--required", choices=(1, 2), type=int, required=True)
+        if action in (
+            "checkout",
+            "edit",
+            "submit",
+            "review",
+            "request-changes",
+            "approve",
+            "withdraw",
+        ):
+            cmd.add_argument("--revision", type=int, required=True)
         if action in ("checkout", "review"):
             cmd.add_argument("--out", type=Path, required=True)
         if action == "edit":
             cmd.add_argument("--spec", type=Path, required=True)
-        if action != "checkout":
-            cmd.add_argument("--actor", required=True, choices=EDITORS + REVIEWERS)
     args = parser.parse_args(argv)
     action = args.action
-    proposal = load(args.spec) if action in ("init", "edit") else None
-    with transaction(args.database, action == "init") as db:
-        if action == "init":
+    if action == "init":
+        proposal = load(args.spec)
+        with transaction(args.database, True) as db:
             db.execute(
                 "CREATE TABLE revisions(id INTEGER PRIMARY KEY,env TEXT,body TEXT,fingerprint TEXT,author TEXT)"
             )
             db.execute("CREATE TABLE events(rev INTEGER,actor TEXT,action TEXT)")
+            bootstrap(db, args.environment, args.directory)
             save(db, 1, args.environment, proposal, "alice")
-        elif action == "edit":
-            edit(db, args.revision, args.actor, proposal)
-        elif action == "history":
+            log(db, "bootstrap", "init", "allowed", 1, args.environment)
+            print(
+                json.dumps(
+                    {"revision": 1, "environment": args.environment, "status": "draft"}
+                )
+            )
+        return
+    number = getattr(args, "revision", None)
+    require(number is None or 0 < number < 2**63, "invalid revision")
+    subject = None
+    if action in ("enroll", "revoke"):
+        require(
+            re.fullmatch("[a-z][a-z0-9_]{1,23}", args.member),
+            "invalid synthetic member",
+        )
+        subject = args.member + ("/" + args.team if action == "enroll" else "")
+    if action == "policy":
+        subject = str(args.required)
+    with (
+        transaction(args.database) as db,
+        authorized(db, args.credential, action, number, subject) as actor,
+    ):
+        head, env, _, _ = revision(db)
+        if action in ("members", "enroll", "policy", "revoke", "audit"):
+            print(json.dumps(manage(db, args, head, env, actor), indent=2))
+            return
+        if action == "status":
+            print(
+                json.dumps({"revision": head, "environment": env, **decision(db, head)})
+            )
+            return
+        if action == "history":
             print(
                 json.dumps(
                     [
@@ -200,18 +299,23 @@ def cli(argv):
                 )
             )
             return
-        elif action != "checkout":
-            preview = transition(db, args.revision, args.actor, action)
+        result = {}
+        if action == "edit":
+            head = edit(db, number, actor, load(args.spec))
+            log(db, actor, "draft", "allowed", head)
+        elif action == "checkout":
+            head = number
+        else:
+            preview = transition(db, number, actor, action)
             if action == "review":
-                print(json.dumps(preview, indent=2))
-        n, env, spec, _ = revision(db, args.revision if action == "checkout" else None)
+                result["plan"] = preview
         if action in ("checkout", "review"):
             write_once(
                 args.out,
-                (json.dumps(spec, ensure_ascii=False) + "\n").encode(),
+                (json.dumps(revision(db, head)[2], ensure_ascii=False) + "\n").encode(),
             )
         print(
             json.dumps(
-                {"revision": n, "environment": env, "status": events(db, n)[-1][1]}
+                {"revision": head, "environment": env, **decision(db, head), **result}
             )
         )

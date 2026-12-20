@@ -10,9 +10,10 @@ The [research repository](https://github.com/KeyPlover/research) records the pro
 |Independent recovery drill|Verified [recovery after complete source teardown](RECOVERY.md), stale snapshot replay, old grant denial, audit linkage and a fresh web login with item verification on one host.|
 |Developer workflow|Verified [offline validation and three-way planning](CONFIGURATION.md), scoped inheritance, references, explicit mapping, conflict detection and credential-safe rollback in the synthetic lab.|
 |Two virtual hosts|Verified [cold recovery](RECOVERY.md#two-host-drill-with-disposable-virtual-machines) after source VM shutdown, including decrypted item contents and machine access checks. One physical host remains trusted.|
-|Configuration collaboration|Verified [concurrent editing and revision review](CONFIGURATION.md#editing-and-reviewing-a-shared-draft), conflict handling, change requests, approval invalidation and approved execution. Local test roles only.|
+|Configuration collaboration|Verified [concurrent editing and revision review](CONFIGURATION.md#editing-and-reviewing-a-shared-draft), conflict handling, change requests, approval invalidation and approved execution.|
 |Next · recovery resilience|Test interrupted exports and independent physical infrastructure with externally retained recovery records and audit evidence.|
-|Next · reviewer identity|Bind approvals to authenticated identities and enforced permissions. Test membership changes and decision revocation before considering use outside the lab.|
+|Authenticated team workflow|Verified generated workspace credentials, five permission sets, distinct reviewer thresholds, withdrawal, access revocation and recorded admission decisions. [Walkthrough](CONFIGURATION.md#synthetic-accounts-and-teams)|
+|Next · identity boundaries|Separate credential custody across users, test authenticated service sessions and retain audit evidence outside the workspace owner's control.|
 |Hardening|Exercise additional platforms and service upgrades. Review incident procedures and obtain an independent security assessment before considering real data.|
 
 No production deployment or migration is scheduled.

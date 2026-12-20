@@ -26,7 +26,7 @@ A successful run reports the elapsed time for the recovery phase and exits with 
 ## Additional drills
 
 - [Two virtual hosts](RECOVERY.md#two-host-drill-with-disposable-virtual-machines) run the full web recovery test across two independent Linux boots on a single KVM host. The source VM exits before the target starts.
-- [Collaborative review](CONFIGURATION.md#editing-and-reviewing-a-shared-draft) lets simulated editors merge changes, inspect revisions, request corrections and approve the exact configuration for a demo. Run `python3 tests/review_demo.py` after the pull step.
+- [Collaborative review](CONFIGURATION.md#editing-and-reviewing-a-shared-draft) uses generated identities and five teams to separate editing, approval, execution, administration and audit. Run `python3 tests/review_demo.py --staging-web` after the pull step to test two approvals and revocation.
 
 ## What the checks prove
 

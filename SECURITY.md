@@ -17,7 +17,11 @@ The lab has no offline credential fallback. The administrator refuses an initial
 
 ## Review and VM boundaries
 
-The optional team database and checkout files contain plaintext synthetic templates. Keep them in a private local directory outside Git. Actor names simulate roles. Workspace owners can impersonate actors or change history. The approval check applies to `demo --approved` at admission. It provides no access control over standalone demos.
+The [team workflow](CONFIGURATION.md#synthetic-accounts-and-teams) authenticates a generated 32-byte bearer credential against a SHA-256 verifier in the selected database. Credentials last one hour. The CLI requires a private regular file owned by the current user, refuses symlinks and never passes the credential to Docker. Anyone who can copy a valid file can act as that identity. The local OS owner, bootstrap process and administrator remain trusted. An administrator can issue new test identities. This lab cannot establish independent humans, organizational identity or MFA.
+
+Keep the private database, plaintext synthetic templates and credential files outside Git. Only open workspaces you created. A workspace covers one environment for edits and admission. Its checkout includes the full synthetic fixture for validation. No real data belongs in either environment. The local review database is separate from the service recovery set. Expiration of the bootstrap administrator requires a fresh lab.
+
+The audit stores ordered UTC timestamps, actor, action, result and applicable revision or subject. Rejected unknown credentials use an unknown actor. SQLite triggers prevent ordinary audit updates and deletes. The database owner can replace the file or change its schema. Audit reads exclude the read currently in progress. Argument errors and database failures before authorization may leave no entry. Revocation prevents future access through the team CLI. It cannot stop a running demo or recall files already exported. Standalone demos remain separate.
 
 The [VM drill](RECOVERY.md#two-host-drill-with-disposable-virtual-machines) additionally trusts the local kernel, system tools, hypervisor and user who holds all three media. It transfers synthetic recipient keys and the temporary owner password on separate unencrypted tmpfs-backed disks. Never attach these disks to other machines or publish them. The VM build uses no host Docker socket inside the guests.
 

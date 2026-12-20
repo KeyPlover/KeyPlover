@@ -15,4 +15,4 @@ jobs:
       - run: ./kplo plan --environment staging
       - run: ./kplo pull --web
       - run: python3 tests/review_demo.py
-      - run: ./kplo demo --web --environment staging
+      - run: python3 tests/review_demo.py --staging-web

@@ -447,16 +447,21 @@ def main():
         "--approved", type=Path, help="use an approved team database revision"
     )
     parser.add_argument("--revision", type=int)
+    parser.add_argument("--credential", type=Path)
     args = parser.parse_args()
-    if (args.approved is not None or args.revision is not None) and not (
+    if (
+        args.approved is not None or args.revision is not None or args.credential
+    ) and not (
         args.command == "demo"
         and args.approved
+        and args.credential
         and args.revision
+        and 0 < args.revision < 2**63
         and args.environment
         and not args.spec
     ):
         parser.error(
-            "use demo --approved DB --revision N --environment NAME without --spec"
+            "use demo --approved DB --credential FILE --revision N --environment NAME without --spec"
         )
     if args.web and args.command not in ("pull", "demo"):
         parser.error("--web requires pull or demo")
@@ -476,7 +481,9 @@ def main():
         if args.approved:
             from lab.team import approved
 
-            spec = approved(args.approved, args.revision, args.environment)
+            spec = approved(
+                args.approved, args.revision, args.environment, args.credential
+            )
         else:
             spec = load(args.spec or LAB.parent / "examples" / "project.json")
         if args.command == "validate":

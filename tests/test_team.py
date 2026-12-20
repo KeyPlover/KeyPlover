@@ -24,7 +24,10 @@ class Team(unittest.TestCase):
         self.folder = Path(temp.name)
         self.path = self.folder / "review.db"
         self.spec = load(SPEC)
-        self.command("init", "--environment", "dev", "--spec", SPEC)
+        self.ids = self.folder / "identities"
+        self.command(
+            "init", "--directory", self.ids, "--environment", "dev", "--spec", SPEC
+        )
 
     def command(self, *args, ok=True):
         result = subprocess.run(
@@ -100,26 +103,30 @@ class Team(unittest.TestCase):
             with self.assertRaises(Failure):
                 transition(db, 1, "casey", "approve")
         with self.assertRaises(Failure):
-            approved(self.path, 1, "dev")
+            approved(self.path, 1, "dev", self.ids / "runner.kp-id")
 
     def test_approval_pinned_to_head(self):
         with transaction(self.path) as db:
             transition(db, 1, "alice", "submit")
             transition(db, 1, "casey", "review")
             transition(db, 1, "casey", "approve")
-        self.assertEqual(approved(self.path, 1, "dev"), self.spec)
+        self.assertEqual(
+            approved(self.path, 1, "dev", self.ids / "runner.kp-id"), self.spec
+        )
         with self.assertRaises(Failure):
-            approved(self.path, 1, "staging")
+            approved(self.path, 1, "staging", self.ids / "runner.kp-id")
         with transaction(self.path) as db:
             edit(db, 1, "bob", self.change(LABEL="edited"))
             with self.assertRaises(Failure):
                 transition(db, 1, "casey", "approve")
         for rev in (1, 2):
             with self.assertRaises(Failure):
-                approved(self.path, rev, "dev")
+                approved(self.path, rev, "dev", self.ids / "runner.kp-id")
 
     def test_review_copy_failure_rolls_back(self):
-        self.command("submit", "--revision", "1", "--actor", "alice")
+        self.command(
+            "submit", "--revision", "1", "--credential", self.ids / "alice.kp-id"
+        )
         out = self.folder / "copy.json"
         out.touch()
         result = subprocess.run(
@@ -130,8 +137,8 @@ class Team(unittest.TestCase):
                 "review",
                 "--revision",
                 "1",
-                "--actor",
-                "casey",
+                "--credential",
+                self.ids / "casey.kp-id",
                 "--out",
                 out,
             ],
@@ -143,32 +150,60 @@ class Team(unittest.TestCase):
             self.assertEqual(events(db, 1)[-1], ("alice", "submit"))
 
     def test_rework_and_cli_history(self):
-        self.command("submit", "--revision", "1", "--actor", "alice")
+        self.command(
+            "submit", "--revision", "1", "--credential", self.ids / "alice.kp-id"
+        )
         self.command(
             "review",
             "--revision",
             "1",
-            "--actor",
-            "casey",
+            "--credential",
+            self.ids / "casey.kp-id",
             "--out",
             self.folder / "one",
         )
-        self.command("request-changes", "--revision", "1", "--actor", "casey")
+        self.command(
+            "request-changes",
+            "--revision",
+            "1",
+            "--credential",
+            self.ids / "casey.kp-id",
+        )
         proposal = self.change(LABEL="private-marker")
         path = self.folder / "proposal"
         path.write_text(json.dumps(proposal))
-        self.command("edit", "--revision", "1", "--actor", "bob", "--spec", path)
-        self.command("submit", "--revision", "2", "--actor", "bob")
+        self.command(
+            "edit",
+            "--revision",
+            "1",
+            "--credential",
+            self.ids / "bob.kp-id",
+            "--spec",
+            path,
+        )
+        self.command(
+            "submit", "--revision", "2", "--credential", self.ids / "bob.kp-id"
+        )
         review = self.command(
-            "review", "--revision", "2", "--actor", "drew", "--out", self.folder / "two"
+            "review",
+            "--revision",
+            "2",
+            "--credential",
+            self.ids / "drew.kp-id",
+            "--out",
+            self.folder / "two",
         )
         self.assertIn("since_previous_revision", review)
         self.assertEqual(load(self.folder / "two"), proposal)
-        self.command("approve", "--revision", "2", "--actor", "drew")
-        history = self.command("history")
+        self.command(
+            "approve", "--revision", "2", "--credential", self.ids / "drew.kp-id"
+        )
+        history = self.command("history", "--credential", self.ids / "audit.kp-id")
         self.assertNotIn("private-marker", history + review)
         self.assertEqual(json.loads(history)[-1]["event"], "approve")
-        self.assertEqual(approved(self.path, 2, "dev"), proposal)
+        self.assertEqual(
+            approved(self.path, 2, "dev", self.ids / "runner.kp-id"), proposal
+        )
 
     def test_competing_decisions_close_once(self):
         with transaction(self.path) as db:

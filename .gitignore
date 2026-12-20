@@ -11,3 +11,5 @@ private/
 *.db
 *.db-*
 *.img
+
+*.kp-id
