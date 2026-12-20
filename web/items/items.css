@@ -341,3 +341,334 @@ aside button[data-view="untagged"] svg {
     display: none;
   }
 }
+
+/* Template picker and item editor */
+#dialog {
+  width: min(568px, calc(100vw - 24px));
+  max-height: 94dvh;
+  padding: 0;
+  border: 1px solid #494d58;
+  border-radius: 17px;
+  background: #262930;
+  box-shadow: 0 24px 90px #0008;
+}
+#dialog::backdrop {
+  background: #090b11a8;
+  backdrop-filter: blur(4px);
+}
+#dialog [hidden] {
+  display: none;
+}
+.chooser {
+  padding: 40px 26px 0;
+  background:
+    radial-gradient(ellipse at 0 0, #29434c90, transparent 58%),
+    radial-gradient(ellipse at 100% 0, #58446170, transparent 55%);
+}
+.chooser h2 {
+  text-align: center;
+  font-size: 21px;
+  letter-spacing: -0.55px;
+  margin: 6px 12px 20px;
+}
+.dismiss {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+.type-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 1px solid #535967;
+  border-radius: 10px;
+  background: #1a1d23;
+  color: #b1bac9;
+  margin: 0 auto 24px;
+  max-width: 412px;
+}
+.type-search input,
+#edit input,
+#edit textarea {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  padding: 0;
+  color: #f1f3f8;
+  min-width: 0;
+}
+.type-search input {
+  height: 42px;
+}
+#dialog input::placeholder,
+#dialog textarea::placeholder {
+  color: #959ead;
+}
+.type-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.type-grid button,
+#custom-login {
+  border-radius: 11px;
+  padding: 15px;
+  align-items: flex-start;
+  justify-content: center;
+  flex-direction: column;
+  gap: 13px;
+  background: #202329;
+  border: 1px solid #444953;
+  font-size: 14px;
+  font-weight: 550;
+  min-height: 105px;
+  text-align: left;
+}
+.type-grid button:hover,
+#custom-login:hover {
+  background: #323844;
+  border-color: #7896bc;
+}
+#custom-login {
+  width: 100%;
+  overflow-wrap: anywhere;
+  align-items: center;
+  flex-direction: row;
+}
+.kind-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  color: #0c4d51;
+  background: linear-gradient(145deg, #a4f5dc, #4ac9c2);
+  box-shadow:
+    inset 0 1px 1px #fff5,
+    0 2px 6px #0002;
+}
+.kind-badge.kind-note {
+  background: linear-gradient(145deg, #ffe8a3, #f9b753);
+  color: #784308;
+}
+.kind-badge.kind-wifi {
+  background: linear-gradient(145deg, #a2d9ff, #599ef6);
+  color: #103979;
+}
+.kind-badge.kind-email {
+  background: linear-gradient(145deg, #d9c9ff, #a58afa);
+  color: #432e84;
+}
+.kind-badge.kind-member {
+  background: linear-gradient(145deg, #a4f3bd, #52c38b);
+  color: #155033;
+}
+.kind-badge.kind-license {
+  background: linear-gradient(145deg, #ffc3c1, #f68499);
+  color: #7d203e;
+}
+.item-destination,
+.edit-foot,
+.edit-foot span,
+.edit-bar,
+.item-title,
+.secret-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.item-destination {
+  margin-top: 24px;
+  border-top: 1px solid #ffffff14;
+  padding: 18px 0;
+  justify-content: center;
+  font-size: 12px;
+  color: #b4bdcb;
+}
+#edit {
+  display: flex;
+  flex-direction: column;
+  max-height: 92dvh;
+}
+.edit-bar,
+.edit-foot {
+  padding: 12px 18px;
+  flex: none;
+  background: #202229;
+}
+.edit-bar {
+  justify-content: space-between;
+  border-bottom: 1px solid #ffffff12;
+}
+.edit-bar h2 {
+  font-size: 17px;
+  margin: 0;
+  letter-spacing: -0.3px;
+}
+.edit-bar > span {
+  width: 34px;
+}
+.edit-body {
+  overflow: auto;
+  min-height: 0;
+  padding: 24px;
+  display: grid;
+  gap: 13px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.item-title {
+  gap: 14px;
+  margin-bottom: 6px;
+}
+.item-title .kind-badge {
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+}
+.item-title svg {
+  width: 30px;
+  height: 30px;
+}
+#edit #title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 10px 12px;
+}
+#edit #title:focus,
+.entry:focus-within,
+.type-search:focus-within {
+  border-color: #72aaef;
+  box-shadow: 0 0 0 2px #488bf23d;
+}
+.entry {
+  padding: 10px 14px;
+  background: #1c1f25;
+  border-radius: 10px;
+  border: 1px solid #41454f;
+  position: relative;
+}
+.entry label {
+  font-size: 12px;
+  color: #afc7f7;
+  font-weight: 500;
+  display: block;
+  margin-bottom: 4px;
+}
+#edit .entry input {
+  height: 21px;
+  line-height: 21px;
+}
+.entry-group .entry:first-child {
+  border-radius: 10px 10px 0 0;
+}
+.entry-group .entry:last-child {
+  border-radius: 0 0 10px 10px;
+  margin-top: -1px;
+}
+.entry:focus-within {
+  z-index: 1;
+}
+.secret-entry > div {
+  flex: 1;
+  min-width: 0;
+}
+.generate {
+  background: #30394a;
+  color: #adcfff;
+  font-size: 12px;
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+.generate:hover {
+  background: #364d70;
+}
+#edit textarea {
+  min-height: 52px;
+  resize: vertical;
+  line-height: 1.45;
+}
+#edit[data-note] textarea {
+  min-height: 180px;
+}
+#edit .error {
+  margin: 0;
+}
+#edit .error:empty {
+  display: none;
+}
+#dialog #edit .danger {
+  justify-self: start;
+  margin: 0;
+  color: #ffaca6;
+  font-size: 13px;
+  padding: 4px;
+}
+.edit-foot {
+  border-top: 1px solid #ffffff12;
+  padding: 14px 22px;
+}
+.edit-foot span {
+  margin-right: auto;
+  font-size: 13px;
+  color: #bec6d4;
+}
+#edit .primary {
+  width: auto;
+  margin: 0;
+  padding: 9px 23px;
+}
+@media (max-width: 520px) {
+  .chooser {
+    padding: 36px 14px 0;
+  }
+  .chooser h2 {
+    font-size: 18px;
+  }
+  .type-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .type-grid button {
+    padding: 11px;
+    gap: 9px;
+    min-height: 88px;
+    font-size: 13px;
+  }
+  .edit-body {
+    padding: 16px;
+    gap: 11px;
+  }
+  .edit-foot,
+  .edit-bar {
+    padding: 10px 12px;
+  }
+  .edit-foot span {
+    font-size: 12px;
+    gap: 4px;
+  }
+  #edit .primary {
+    padding: 9px 16px;
+  }
+  .entry {
+    padding: 9px 10px;
+  }
+  .item-title .kind-badge {
+    width: 42px;
+    height: 42px;
+  }
+  #edit #title {
+    font-size: 17px;
+  }
+}
+.embedded #dialog {
+  margin-block: auto;
+  inset-block-start: 54px;
+  max-height: calc(100dvh - 74px);
+}
+.embedded #edit {max-height:calc(100dvh - 78px)}

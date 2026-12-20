@@ -2,7 +2,9 @@
 if (window.self !== window.top)
   document.documentElement.classList.add("embedded");
 const mark = (i, big = false) =>
-  `<span class="mark ${symbol(i)} ${big ? "big" : ""}">${icon(symbol(i))}</span>`;
+  i.kind && i.kind !== "login"
+    ? badge(i.kind)
+    : `<span class="mark ${symbol(i)} ${big ? "big" : ""}">${icon(symbol(i))}</span>`;
 function list() {
   const items = itemsInView().filter((i) =>
     [i.title, i.username, i.tag, i.site]
@@ -34,25 +36,30 @@ function list() {
     items
       .map(
         (i) =>
-          `${heading(i)}<button aria-pressed="${i.id === selected}" class="item ${i.id === selected ? "selected" : ""}" data-a="item:${esc(i.id)}">${mark(i)}<span><strong>${esc(i.title)}</strong><small>${esc(i.username || i.site || "Login")}</small></span>${i.favorite ? `<span class="gold">${icon("star", 15)}</span>` : ""}</button>`,
+          `${heading(i)}<button aria-pressed="${i.id === selected}" class="item ${i.id === selected ? "selected" : ""}" data-a="item:${esc(i.id)}">${mark(i)}<span><strong>${esc(i.title)}</strong><small>${esc(i.username || i.site || formats[i.kind || "login"][0])}</small></span>${i.favorite ? `<span class="gold">${icon("star", 15)}</span>` : ""}</button>`,
       )
       .join("") ||
-    '<p class="empty">No matching items. Use New item to add a login.</p>';
+    '<p class="empty">No matching items. Try another search or add a new item.</p>';
   $(".detail").innerHTML =
     btn("back", "back", "Back to items", "back") +
     (current
       ? detail(current)
-      : '<p class="empty">Select a login to see its details.</p>');
+      : '<p class="empty">Select an item to see its details.</p>');
 }
 function detail(i) {
+  const [label, symbol, user, secret] = formats[i.kind || "login"];
   const field = (title, value, action) =>
     `<div class="data between"><div><small>${title}</small><div class="value">${esc(value || "—")}</div></div>${value ? btn("copy:" + action, "copy", "Copy " + title.toLowerCase()) : ""}</div>`;
-  return `<div class="detailbar between"><div class="row">${icon("vault", 16)} Personal <span> / </span> ${icon("key", 16)} Login</div>
+  return `<div class="detailbar between"><div class="row">${icon("vault", 16)} Personal <span> / </span> ${icon(symbol, 16)} ${label}</div>
  <div class="actions">${btn("favorite", "star", i.favorite ? "Remove favorite" : "Add favorite", i.favorite ? "icon gold" : "icon")}<button data-a="editItem" class="border">${icon("edit", 16)} Edit</button></div></div>
  <div class="content"><div class="summary row">${mark(i, true)}<h1>${esc(i.title)}</h1></div>
- <div class="card">${field("Username", i.username, "username")}
- <div class="data between"><div><small>Password</small><div class="value password">••••••••••••</div></div><div class="actions">${btn("reveal", "eye", "Reveal password")}${btn("copy:password", "copy", "Copy password")}</div></div>
- </div>${i.site ? field("Website", i.site, "site") : ""}
+ ${
+   i.kind === "note"
+     ? ""
+     : `<div class="card">${field(user, i.username, "username")}
+ <div class="data between"><div><small>${secret}</small><div class="value password">••••••••••••</div></div><div class="actions">${btn("reveal", "eye", "Reveal password")}${btn("copy:password", "copy", "Copy password")}</div></div>
+ </div>`
+ }${i.site ? field("Website", i.site, "site") : ""}
  ${i.notes ? `<div class="data"><small>Notes</small><div class="note">${esc(i.notes)}</div></div>` : ""}
  ${i.tag ? `<div class="data"><small>Tag</small><span class="pill">${icon("tag", 13)}${esc(i.tag)}</span></div>` : ""}
  <div class="foot row">${icon("history", 15)} Updated ${time(Date.parse(i.updated) / 1000)}</div></div>`;
@@ -183,16 +190,117 @@ async function refresh(run) {
   shell();
   resetTimer();
 }
-function editor(i) {
-  const field = (k, label, max, value = i?.[k] || "") =>
-    `<label class="fieldlabel" for="${k}">${label}</label><input name="${k}" id="${k}" value="${esc(value)}" maxlength="${max}" ${k === "title" ? "required" : ""}>`;
-  modal.innerHTML = `<form id="edit" autocomplete="off"><div class="between"><h2>${i ? "Edit login" : "New login"}</h2><button type="button" class="icon" data-a="cancel" aria-label="Cancel">${icon("close")}</button></div>
- ${field("title", "Name", 100)}${field("username", "Username", 180)}
- <label class="fieldlabel" for="password">Password</label><div class="row"><input id="password" type="password" name="password" autocomplete="new-password" maxlength="256"><button type="button" class="icon" aria-label="Show password" data-a="show">${icon("eye")}</button><button type="button" class="border" data-a="generate">Generate</button></div>
- ${field("site", "Website", 500)}${field("tag", "Tag", 40, i?.tag ?? (view.startsWith("tag:") ? title() : ""))}
- <label class="fieldlabel" for="notes">Notes</label><textarea id="notes" name="notes" maxlength="2000">${esc(i?.notes)}</textarea><small class="hint">Synthetic data only</small><p class="error" role="alert"></p><button class="primary">Save login</button>${i ? '<button type="button" class="danger" data-a="delete">Remove login</button>' : ""}</form>`;
+const formats = {
+  login: ["Login", "key", "Username", "Password", "website account password"],
+  note: ["Secure note", "note", "", "", "text memo"],
+  wifi: [
+    "Wi-Fi",
+    "wifi",
+    "Network name (SSID)",
+    "Network password",
+    "router wireless",
+  ],
+  email: ["Email account", "mail", "Email address", "Password", "mail inbox"],
+  member: [
+    "Membership",
+    "member",
+    "Member ID",
+    "PIN or password",
+    "loyalty card",
+  ],
+  license: [
+    "Software license",
+    "license",
+    "Registered to",
+    "License key",
+    "serial activation",
+  ],
+};
+Object.assign(paths, {
+  note: "M5 3h14v14l-4 4H5z M9 8h6M9 12h6M14 21v-5h5",
+  wifi: "M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20h.1",
+  mail: "M3 5h18v14H3z M3 6l9 7 9-7",
+  member:
+    "M2 5h20v14H2z M14 10h5m-5 4h3M5 16q3-5 6 0M10 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0",
+  license: "M3 4h18v16H3z M3 9h18M7 6.5h.2M9 13l-2 2 2 2m6-4 2 2-2 2",
+});
+const badge = (kind) =>
+  `<span class="kind-badge kind-${kind}">${icon(formats[kind][1], 23)}</span>`;
+function choose() {
+  modal.dataset.id = "";
+  modal.innerHTML = `<section class="chooser">
+    <button class="icon dismiss" data-a="cancel" aria-label="Close">${icon("close")}</button>
+    <h2 id="item-heading">What would you like to add?</h2>
+    <label class="type-search">${icon("search")}<input type="search" id="type-search" placeholder="Search templates or enter a website" aria-label="Find an item template" maxlength="100" autocomplete="off" spellcheck="false"></label>
+    <div class="type-grid">${Object.entries(formats)
+      .map(
+        ([k, [label]]) =>
+          `<button data-a="pick:${k}">${badge(k)}<span>${label}</span></button>`,
+      )
+      .join("")}</div>
+    <button hidden id="custom-login" data-a="pick:website">${badge("login")}<span></span></button>
+    <div class="item-destination">${icon("lock", 15)} Personal vault <span>·</span> Synthetic data only</div></section>`;
+  modal.setAttribute("aria-labelledby", "item-heading");
+  modal.showModal();
+  const search = $("#type-search"),
+    custom = $("#custom-login");
+  search.oninput = () => {
+    const q = search.value.trim().toLowerCase();
+    for (const button of modal.querySelectorAll(".type-grid button")) {
+      const k = button.dataset.a.split(":")[1];
+      button.hidden = !formats[k].join(" ").toLowerCase().includes(q);
+    }
+    custom.hidden = !!modal.querySelector(".type-grid button:not([hidden])");
+    custom.querySelector("span:last-child").textContent = custom.hidden
+      ? ""
+      : "Create login for “" + search.value.trim() + "”";
+  };
+  search.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      (
+        modal.querySelector(".type-grid button:not([hidden])") || custom
+      ).click();
+    }
+  };
+  search.focus();
+}
+function editor(i, kind = i?.kind || "login", suggestion = "") {
+  const [label, , user, secret] = formats[kind];
+  const site = /^(https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(suggestion)
+    ? /^https?:/i.test(suggestion)
+      ? suggestion
+      : "https://" + suggestion
+    : "";
+  const field = (k, name, max, placeholder, value = i?.[k] || "") =>
+    `<div class="entry"><label for="${k}">${name}</label><input name="${k}" id="${k}" value="${esc(value)}" placeholder="${placeholder}" maxlength="${max}" spellcheck="false"></div>`;
+  modal.setAttribute("aria-labelledby", "item-heading");
+  modal.innerHTML = `<form id="edit" ${kind === "note" ? "data-note" : ""} autocomplete="off">
+    <div class="edit-bar">${i ? "<span></span>" : `<button type="button" class="icon" data-a="choose" aria-label="Back to templates">${icon("back")}</button>`}
+    <h2 id="item-heading">${i ? "Edit" : "New"} ${label.toLowerCase()}</h2>
+    <button type="button" class="icon" data-a="cancel" aria-label="Cancel">${icon("close")}</button></div>
+    <div class="edit-body">
+    <div class="item-title">${badge(kind)}<input name="title" id="title" aria-label="Title" placeholder="Enter a title" required maxlength="100" value="${esc(i?.title || suggestion)}"></div>
+    ${
+      kind === "note"
+        ? ""
+        : `<div class="entry-group">
+    ${field("username", user, 180, kind === "login" ? "Email or username" : user)}
+    <div class="entry secret-entry"><div><label for="password">${secret}</label><input id="password" type="password" name="password" placeholder="Enter ${secret.toLowerCase()}" autocomplete="new-password" maxlength="256"></div>
+    <button type="button" class="icon" aria-label="Show password" data-a="show">${icon("eye")}</button>
+    ${["login", "wifi", "email"].includes(kind) ? '<button type="button" class="generate" data-a="generate">Generate</button>' : ""}</div></div>
+    ${kind === "wifi" ? "" : field("site", "Website", 500, "https://example.com", i?.site || site)}`
+    }
+    <div class="entry"><label for="notes">${kind === "note" ? "Secure note" : "Notes"}</label><textarea id="notes" name="notes" maxlength="2000" spellcheck="false" placeholder="Add a note…">${esc(i?.notes)}</textarea></div>
+    ${field("tag", "Tag", 40, "Add a tag", i?.tag ?? (view.startsWith("tag:") ? title() : ""))}
+    ${i ? '<button type="button" class="danger" data-a="delete">Remove item</button>' : ""}
+    <p class="error" role="alert"></p></div>
+    <div class="edit-foot"><span>${icon("vault", 16)} Personal vault</span><button type="button" class="icon" data-a="cancel">Cancel</button><button class="primary">Save</button></div></form>`;
   modal.dataset.id = i?.id || "";
-  $("#password").value = i?.password ?? generate();
+  modal.dataset.kind = kind;
+  if ($("#password"))
+    $("#password").value =
+      i?.password ?? (["login", "email"].includes(kind) ? generate() : "");
   modal.showModal();
   $("#title").focus();
 }
@@ -223,7 +331,7 @@ async function save(item, run) {
   await refresh(run);
   if (run === generation) {
     $(".split").classList.add("viewing");
-    toast("Login saved");
+    toast("Item saved");
   }
 }
 document.addEventListener("submit", async (e) => {
@@ -249,6 +357,11 @@ document.addEventListener("submit", async (e) => {
         if (run !== generation) return;
         form.dataset.created = "true";
       }
+      if (form.id === "unlock") {
+        form.querySelector(".primary").textContent = "Unlocking…";
+        form.setAttribute("aria-busy", "true");
+        for (const control of form.elements) control.disabled = true;
+      }
       form.reset();
       await vault.unlock(fields.email, fields.master);
       if (run !== generation) {
@@ -264,9 +377,17 @@ document.addEventListener("submit", async (e) => {
       }
     } else {
       fields.title = fields.title.trim();
-      if (!fields.title) throw Error();
+      if (!fields.title) {
+        form.querySelector(".error").textContent = "Enter a title for this item.";
+        $("#title").focus();
+        return;
+      }
       await save(
-        { ...items.find((i) => i.id === modal.dataset.id), ...fields },
+        {
+          ...items.find((i) => i.id === modal.dataset.id),
+          ...fields,
+          kind: modal.dataset.kind,
+        },
         run,
       );
     }
@@ -287,7 +408,7 @@ document.addEventListener("submit", async (e) => {
           "Unlock failed. Check your lab account and supported encryption settings.";
       } else
         form.querySelector(".error").textContent =
-          "Could not save this login. Refresh and retry.";
+          "Could not save this item. Refresh and retry.";
     }
   } finally {
     busy = false;
@@ -336,9 +457,25 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (action === "cancel") return modal.close();
-    if (action === "new" || action === "editItem") {
+    if (action === "choose" || action === "new") {
+      if (
+        action === "choose" &&
+        $("#edit").dataset.dirty &&
+        !confirm("Discard changes and choose another template?")
+      )
+        return;
       conceal();
-      return editor(action === "new" ? null : item);
+      return choose();
+    }
+    if (action === "pick")
+      return editor(
+        null,
+        value === "website" ? "login" : value,
+        button.id === "custom-login" ? $("#type-search").value.trim() : "",
+      );
+    if (action === "editItem") {
+      conceal();
+      return editor(item);
     }
     if (action === "generate") {
       $("#password").value = generate();
@@ -408,6 +545,8 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("input", (e) => {
   resetTimer();
+  if (e.target.id === "type-search") return;
+  if (e.target.form?.id === "edit") e.target.form.dataset.dirty = "true";
   if (e.target.type === "search") {
     query = e.target.value;
     $(".split").classList.remove("viewing");

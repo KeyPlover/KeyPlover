@@ -238,8 +238,10 @@ const vault = (() => {
         c.archivedDate ||
         c.organizationId ||
         c.reprompt ||
-        c.type !== 1 ||
-        !c.login ||
+        !(
+          (c.type === 1 && c.login) ||
+          (c.type === 2 && c.secureNote?.type === 0)
+        ) ||
         c.viewPassword === false
       )
         continue;
@@ -247,21 +249,29 @@ const vault = (() => {
       const key = c.key ? await keys(await open(s.key, c.key)) : s.key;
       const field = async (value) =>
         value == null ? "" : text.decode(await open(key, value));
+      let kind = c.type === 2 ? "note" : "login";
       let tag = "",
         tagIndex = -1;
       for (const [index, f] of (c.fields || []).entries()) {
-        if (f.type === 0 && (await field(f.name)) === "KeyPlover tag") {
+        if (f.type !== 0) continue;
+        const name = await field(f.name);
+        if (name === "KeyPlover template" && c.type === 1) {
+          const value = await field(f.value);
+          if (["email", "member", "wifi", "license"].includes(value))
+            kind = value;
+        }
+        if (name === "KeyPlover tag") {
           tag = await field(f.value);
           tagIndex = index;
-          break;
         }
       }
       const i = {
         id: c.id,
+        kind,
         title: await field(c.name),
-        username: await field(c.login.username),
-        password: await field(c.login.password),
-        site: await field(c.login.uris?.[0]?.uri ?? c.login.uri),
+        username: await field(c.login?.username),
+        password: await field(c.login?.password),
+        site: await field(c.login?.uris?.[0]?.uri ?? c.login?.uri),
         notes: await field(c.notes),
         favorite: c.favorite,
         tag,
@@ -290,13 +300,19 @@ const vault = (() => {
     const c = existing?.c;
     const fields = [...(c?.fields || [])];
     if (existing?.tagIndex >= 0) fields.splice(existing.tagIndex, 1);
+    if (!existing && ["email", "member", "wifi", "license"].includes(item.kind))
+      fields.push({
+        type: 0,
+        name: await field("KeyPlover template"),
+        value: await field(item.kind),
+      });
     if (item.tag)
       fields.push({
         type: 0,
         name: await field("KeyPlover tag"),
         value: await field(item.tag),
       });
-    const uris = [...(c?.login.uris || [])];
+    const uris = [...(c?.login?.uris || [])];
     if (!existing || item.site !== existing.original.site) {
       if (item.site)
         uris[0] = {
@@ -310,7 +326,7 @@ const vault = (() => {
     }
     const payload = {
       encryptedFor: s.owner,
-      type: 1,
+      type: item.kind === "note" ? 2 : 1,
       key: wrapped,
       organizationId: null,
       folderId: c?.folderId ?? null,
@@ -321,13 +337,17 @@ const vault = (() => {
       fields,
       passwordHistory: c?.passwordHistory ?? null,
       lastKnownRevisionDate: c?.revisionDate ?? null,
-      login: {
-        ...c?.login,
-        username: await field(item.username),
-        password: await field(item.password),
-        uris,
-        uri: uris[0]?.uri ?? null,
-      },
+      ...(item.kind === "note"
+        ? { secureNote: { type: 0 } }
+        : {
+            login: {
+              ...c?.login,
+              username: await field(item.username),
+              password: await field(item.password),
+              uris,
+              uri: uris[0]?.uri ?? null,
+            },
+          }),
     };
     require(s === session);
     const result = await api(

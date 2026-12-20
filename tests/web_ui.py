@@ -120,6 +120,7 @@ def stock(browser, alice, click_action):
             click_action(frame, "favorite")
             frame.locator('[aria-label="Remove favorite"]').wait_for(timeout=6000)
             click_action(frame, "new")
+            click_action(frame, "pick:login")
             frame.locator("#title").fill("Studio desk")
             click_action(frame, "generate")
             generated = frame.locator("#password").input_value()
@@ -183,6 +184,22 @@ def preview(browser, base):
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
         if Path("/shots").is_dir():
             page.screenshot(path=f"/shots/custom-{width}.png")
+        page.locator('[data-a="new"]').click()
+        assert page.locator(".type-grid button").count() == 6
+        assert page.locator(".kind-login").first.evaluate("e=>e.offsetHeight<50")
+        page.locator("#type-search").fill("example.com")
+        page.locator("#type-search").press("Enter")
+        assert page.locator("#site").input_value() == "https://example.com"
+        page.locator('[data-a="choose"]').click()
+        page.locator('[data-a="pick:note"]').click()
+        assert not page.locator("#password").count()
+        page.locator("#title").fill("Sample memo")
+        page.locator("#notes").fill("Synthetic note body")
+        assert page.locator(".edit-body").evaluate("e=>e.scrollWidth<=e.clientWidth")
+        page.locator("#edit .primary").click()
+        page.get_by_text("Synthetic note body", exact=True).wait_for()
+        page.reload()
+        page.locator(".item").first.wait_for()
         page.locator("input[type=search]").fill("orbit")
         assert page.locator(".item").count() == 1
         page.locator(".item").click()
