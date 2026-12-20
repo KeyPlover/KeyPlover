@@ -6,9 +6,9 @@
 
 ## Explore the interface
 
-![KeyPlover desktop lab showing the independent personal vault launcher](docs/vault.png)
+![KeyPlover desktop lab showing the embedded stock Vaultwarden client](docs/vault.png)
 
-Follow the [web walkthrough](WEB.md) to start the isolated desktop lab. A separate stock Vaultwarden window encrypts personal items in Chromium. Workspace users can enroll a WebAuthn security key and recover a lost key or forgotten password with an offline code and their remaining factor. The interface has no machine-secret backend.
+Follow the [web walkthrough](WEB.md) to start the isolated desktop lab. A sandboxed stock Vaultwarden view encrypts personal items inside Chromium. Workspace users can enroll up to five WebAuthn security keys and recover a lost key or forgotten password with an offline code and their remaining factor. The interface has no machine-secret backend.
 
 ## Try it
 

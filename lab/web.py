@@ -39,7 +39,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src https://127.0.0.1:8443; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         )
         if cookie is not None:
             self.send_header(
@@ -113,7 +113,7 @@ def serve():
     with (
         tempfile.TemporaryDirectory(dir="/dev/shm", prefix="kp-web-") as tmp,
         bridge(),
-        LocalServer(("127.0.0.1", 0), Handler) as server,
+        LocalServer(("127.0.0.1", 9443), Handler) as server,
     ):
         folder = Path(tmp)
         server.db = initialize(folder)

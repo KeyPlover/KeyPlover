@@ -56,7 +56,7 @@ def initialize(folder):
             "CREATE TABLE login(name TEXT PRIMARY KEY,salt BLOB,password BLOB,failures INTEGER,until INTEGER)"
         )
         db.execute(
-            "CREATE TABLE sessions(id TEXT PRIMARY KEY,verifier BLOB UNIQUE,name TEXT,started INTEGER,seen INTEGER)"
+            "CREATE TABLE sessions(id TEXT PRIMARY KEY,verifier BLOB UNIQUE,name TEXT,started INTEGER,seen INTEGER,key_slot TEXT)"
         )
         security_keys.setup(db)
         for name in DEFAULTS:
@@ -89,17 +89,31 @@ def check_password(db, body, now, purpose):
     require(now >= until, "Sign-in failed")
     correct = hmac.compare_digest(derive(password, salt), expected)
     valid = row and (correct or purpose == "reset") and active(db, name, DEFAULTS[name])
+    recovery = purpose in ("recover", "reset")
+    if recovery:
+        count, blocked = db.execute(
+            "SELECT failures,until FROM recovery_codes WHERE name=?", (name,)
+        ).fetchone() or (0, 0)
+        require(now >= blocked, "Sign-in failed")
     if valid:
         key = security_keys.enrolled(db, name)
         if purpose == "totp":
             valid = not key and verify(name, code)
         elif purpose in ("recover", "reset"):
-            valid = key and hmac.compare_digest(key[2], fingerprint(code))
+            record = db.execute(
+                "SELECT verifier FROM recovery_codes WHERE name=?", (name,)
+            ).fetchone()
+            valid = key and record and hmac.compare_digest(record[0], fingerprint(code))
         elif purpose == "enroll":
             valid = not key
         else:
             valid = bool(key)
     if not valid:
+        if recovery:
+            db.execute(
+                "UPDATE recovery_codes SET failures=?,until=? WHERE name=?",
+                ((count + 1) % 5, now + 60 if count == 4 else 0, name),
+            )
         db.execute(
             "UPDATE login SET failures=?,until=? WHERE name=?",
             ((fails + 1) % 5, now + 60 if fails == 4 else 0, name),
@@ -109,12 +123,12 @@ def check_password(db, body, now, purpose):
     return name
 
 
-def start_session(db, name, now, previous):
+def start_session(db, name, now, previous, slot=None):
     db.execute("DELETE FROM sessions WHERE verifier=?", (fingerprint(previous),))
     raw = secrets.token_urlsafe(32)
     db.execute(
-        "INSERT INTO sessions VALUES(?,?,?,?,?)",
-        (secrets.token_hex(8), fingerprint(raw), name, now, now),
+        "INSERT INTO sessions VALUES(?,?,?,?,?,?)",
+        (secrets.token_hex(8), fingerprint(raw), name, now, now, slot),
     )
     return raw
 
@@ -144,10 +158,11 @@ def state(db, who, team, sid):
         "team": team,
         "permissions": sorted(permissions),
         "sid": sid,
-        "securityKey": bool(security_keys.enrolled(db, who)),
+        "keys": security_keys.inventory(db, who),
+        "keyLimit": security_keys.LIMIT,
         "sessions": rows(
             db.execute(
-                "SELECT id,started,seen FROM sessions WHERE name=? ORDER BY started DESC",
+                "SELECT id,started,seen,key_slot FROM sessions WHERE name=? ORDER BY started DESC",
                 (who,),
             )
         ),

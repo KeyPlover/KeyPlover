@@ -97,6 +97,8 @@ def stack(vw, python, browser):
                     "-e",
                     "DOMAIN=https://127.0.0.1:8443",
                     "-e",
+                    "ALLOWED_IFRAME_ANCESTORS=https://localhost:9443",
+                    "-e",
                     'ROCKET_TLS={certs="/data/cert.pem",key="/data/key.pem"}',
                     "-e",
                     "DISABLE_ICON_DOWNLOAD=true",

@@ -28,6 +28,7 @@ class Sessions(unittest.TestCase):
         with transaction(self.db) as db:
             db.execute("DELETE FROM sessions")
             db.execute("DELETE FROM security_keys")
+            db.execute("DELETE FROM recovery_codes")
             db.execute("DELETE FROM challenges")
             db.execute("UPDATE members SET revoked=0,expires=2000000000")
             db.execute("UPDATE login SET failures=0,until=0")
@@ -204,8 +205,12 @@ class Sessions(unittest.TestCase):
         code = secrets.token_urlsafe(24)
         with transaction(self.db) as db:
             db.execute(
-                "INSERT INTO security_keys VALUES(?,?,?,?)",
-                ("alice", b"fixture", 0, digest(code)),
+                "INSERT INTO security_keys VALUES(?,?,?,?,?)",
+                ("alice", "test", b"fixture", 0, 1),
+            )
+            db.execute(
+                "INSERT INTO recovery_codes(name,verifier) VALUES(?,?)",
+                ("alice", digest(code)),
             )
         return code
 
@@ -253,3 +258,43 @@ class Sessions(unittest.TestCase):
     def test_key_begin_requires_origin(self):
         with self.assertRaises(Failure):
             request(self.db, "", "key-begin", self.credentials("alice"))
+
+    def test_retained_key_required(self):
+        from lab.security_keys import allowed
+
+        keys = [("a", b"fixture", 1), ("b", b"second", 2)]
+        self.assertEqual(allowed(keys, "remove", "a"), keys[1:])
+        for subset, target in [(keys[:1], "a"), (keys, "foreign"), (keys, None)]:
+            with self.assertRaises(Failure):
+                allowed(subset, "remove", target)
+
+    def test_key_limit(self):
+        from lab.security_keys import LIMIT, allowed
+
+        with self.assertRaises(Failure):
+            allowed([("test", b"fixture", 0)] * LIMIT, "add", None)
+
+    def test_inventory_excludes_credential_and_other_owners(self):
+        from lab.security_keys import inventory
+
+        self.add_key()
+        with transaction(self.db) as db:
+            self.assertEqual(inventory(db, "alice"), [{"id": "test", "created": 1}])
+            self.assertEqual(inventory(db, "bob"), [])
+
+    def test_password_checks_do_not_clear_recovery_throttle(self):
+        from lab.sessions import check_password
+
+        code = self.add_key()
+        body = self.credentials("alice")
+        now = self.clock.return_value
+        with transaction(self.db) as db:
+            for _ in range(5):
+                check_password(db, body, now, "signin")
+                with self.assertRaises(Failure):
+                    check_password(db, body, now, "recover")
+            with self.assertRaises(Failure):
+                check_password(db, dict(body, code=code), now, "recover")
+            self.assertEqual(
+                check_password(db, dict(body, code=code), now + 61, "recover"), "alice"
+            )

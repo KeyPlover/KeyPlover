@@ -19,12 +19,12 @@ def issue(service, name):
     return input()
 
 
-def stock(browser):
+def stock(browser, alice, click_action):
     master = secrets.token_urlsafe(27) + "aA1!"
     secret = secrets.token_urlsafe(24)
     leaks = []
     for restore in (False, True):
-        page = browser.new_page(locale="en-US")
+        page = browser.new_page(locale="en-US") if restore else alice
         page.set_default_timeout(15000)
 
         def inspect(req):
@@ -42,7 +42,15 @@ def stock(browser):
                 leaks.append(True)
 
         page.on("request", inspect)
-        page.goto("https://127.0.0.1:8443/#/" + ("login" if restore else "register"))
+        if restore:
+            page.goto("https://127.0.0.1:8443/#/login")
+        else:
+            click_action(alice, "registerVault")
+            page = alice.frame_locator("#personal")
+            page.locator("input[type=email]:visible").wait_for()
+            assert alice.evaluate(
+                "document.querySelector('#personal').contentDocument===null"
+            )
 
         def click(text, page=page):
             page.get_by_text(text, exact=True).first.click()
@@ -85,6 +93,21 @@ def stock(browser):
         if page.locator("textarea:visible").first.input_value() != note:
             raise RuntimeError("item mismatch")
         page.get_by_role("button", name="Close").first.click()
+        if not restore:
+            if Path("/shots").is_dir():
+                page.get_by_text(item, exact=True).first.wait_for()
+                page.get_by_text("Item added", exact=True).first.wait_for(
+                    state="hidden"
+                )
+                dismiss = page.get_by_text("Dismiss this checklist", exact=True)
+                if dismiss.is_visible():
+                    dismiss.click()
+                alice.screenshot(path="/shots/unified.png")
+            # Leave an unlocked frame. The replacement document must start empty.
+            click_action(alice, "closeVault")
+            alice.locator('[data-a="openVault"]').wait_for()
+            assert not leaks
+            continue
         click("TR")
         click("Lock now")
         locked = (
@@ -94,6 +117,7 @@ def stock(browser):
         )
         locked.wait_for()
         page.close()
+
         assert not leaks
     print(
         "PASS  stock browser created, locked and reopened the item without plaintext request markers"
@@ -105,8 +129,6 @@ def run():
         browser = runtime.chromium.launch(
             args=["--ignore-certificate-errors-spki-list=" + pin]
         )
-
-        stock(browser)
 
         def click(page, key):
             page.locator(f'[data-a="{key}"]:visible').first.click()
@@ -152,14 +174,12 @@ def run():
         assert not alice.evaluate(
             "document.cookie || localStorage.length || sessionStorage.length"
         )
-        with alice.context.expect_page() as popup:
-            click(alice, "openVault")
-        vault = popup.value
-        vault.wait_for_url("https://127.0.0.1:8443/**")
-        assert not vault.evaluate("window.opener")
-        vault.close()
+        stock(browser, alice, click)
+        click(alice, "openVault")
+        alice.frame_locator("#personal").locator("input[type=email]:visible").wait_for()
         for path in home.glob("lab.db*"):
             assert b"Fieldwork" not in path.read_bytes()
+        click(alice, "menu")
         click(alice, "nav:folder")
         alice.locator('[data-a="editProject"]').wait_for()
         assert alice.locator('[data-a="nav:lock"]').count() == 0
@@ -175,18 +195,28 @@ def run():
         click(reviewer, "review")
         click(reviewer, "approve")
         reviewer.get_by_text("Approved", exact=True).wait_for()
+        click(reviewer, "nav:vault")
+        click(reviewer, "openVault")
+        reviewer.frame_locator("#personal").locator(
+            "input[type=email]:visible"
+        ).wait_for()
         admin = signin("admin")
         click(admin, "nav:users")
         admin.on("dialog", lambda dialog: dialog.accept())
         click(admin, "revoke:casey")
         admin.get_by_text("Revoked", exact=True).wait_for()
-        click(reviewer, "refresh")
-        reviewer.locator("#login").wait_for()
+        reviewer.locator("#login").wait_for(timeout=20000)
+        assert not reviewer.locator("#personal").count()
         click(admin, "nav:history")
         admin.get_by_text("Admin · revoke", exact=False).first.wait_for()
         click(alice, "refresh")
         alice.get_by_text("Pending", exact=True).wait_for()
         mobile = signin("bob", 390)
+        assert mobile.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        click(mobile, "openVault")
+        mobile.frame_locator("#personal").locator(
+            "input[type=email]:visible"
+        ).wait_for()
         assert mobile.evaluate("document.documentElement.scrollWidth<=innerWidth")
         click(mobile, "menu")
         click(mobile, "nav:device")
@@ -287,11 +317,96 @@ def run():
         click(alice, "nav:device")
         alice.get_by_text("Required", exact=True).wait_for()
         shot(alice, "key")
+
+        def manage(action):
+            click(alice, action)
+            alice.locator("#enroll #password").fill(password)
+            alice.locator("#enroll .primary").click()
+
+        def complete_change(old):
+            fresh = alice.locator("#recovery").inner_text(timeout=12000)
+            assert fresh != old
+            click(alice, "done")
+            keylogin()
+            alice.locator('[data-a="openVault"]').wait_for(timeout=10000)
+            click(alice, "nav:device")
+            alice.get_by_text("Required", exact=True).wait_for()
+            return fresh
+
+        original = begin()["publicKey"]["allowCredentials"][0]["id"]
+        manage("add")
+        swap = alice.get_by_role("button", name="Register spare key")
+        swap.wait_for(timeout=10000)
+        keys.send("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": first})
+        second = device()
+        swap.click()
+        code = complete_change(code)
+        registered = begin()["publicKey"]["allowCredentials"]
+        assert len(registered) == 2 and registered[0]["id"] == original
+        assert alice.get_by_text("Used for this session", exact=False).count() == 1
+        shot(alice, "spares")
+        remove = alice.locator('[data-a^="remove:"]').first.get_attribute("data-a")
+        manage(remove)
+        code = complete_change(code)
+        assert begin()["publicKey"]["allowCredentials"] == registered[1:]
+        assert not alice.locator('[data-a^="remove:"]').count()
+        previous_code = code
+        manage("rotate")
+        code = complete_change(code)
+        try:
+            request(
+                db,
+                "",
+                "key-begin",
+                {
+                    "purpose": "recover",
+                    "name": "alice",
+                    "password": password,
+                    "code": previous_code,
+                },
+                url,
+            )
+        except Failure:
+            pass
+        else:
+            raise AssertionError("Previous recovery code still works")
+        print(
+            "PASS  spare key sign-in, removal with retained key and independent code rotation"
+        )
+
         previous = alice.context.cookies(url)[0]["value"]
         alice.context.clear_cookies()
         alice.reload()
-        keys.send("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": first})
+        keys.send("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": second})
         device()
+        # Abort after creating a candidate. The original key and code must survive.
+        pending = request(
+            db,
+            "",
+            "key-begin",
+            {"purpose": "recover", "name": "alice", "password": password, "code": code},
+            url,
+        )[0]
+        candidate = alice.evaluate(
+            """async options => (await navigator.credentials.create({
+            publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(options)
+        })).toJSON()""",
+            pending["publicKey"],
+        )
+        test = request(
+            db,
+            "",
+            "key-finish",
+            {"ticket": pending["ticket"], "credential": candidate},
+            url,
+        )[0]
+        assert test["stage"] == "confirm"
+        denied(test["ticket"], proof, url)
+        assert begin()["publicKey"]["allowCredentials"] == registered[1:]
+        request(db, previous, "state", {})
+        print(
+            "PASS  failed replacement proof preserved original key, recovery code and session"
+        )
         keylogin("recover", code)
         replacement = alice.locator("#recovery").inner_text(timeout=12000)
         assert replacement != code

@@ -49,7 +49,11 @@ const time = (s) =>
 const btn = (a, k, title, cls = "icon") =>
   `<button class="${cls}" data-a="${a}" title="${title}" aria-label="${title}">${icon(k)}</button>`;
 let data,
-  view = "vault",
+  view = ["folder", "device", "history", "users"].includes(
+    location.hash.slice(1),
+  )
+    ? location.hash.slice(1)
+    : "vault",
   timer,
   epoch = 0;
 function toast(message) {
@@ -73,7 +77,13 @@ async function api(action, body = {}) {
   if (!response.ok) throw Error(value.error || "Request unavailable");
   return value;
 }
+function closeVault(next = "vault") {
+  $("#personal").remove();
+  history.replaceState(null, "", next === "vault" ? "/" : "/#" + next);
+  location.reload();
+}
 function signedOut() {
+  if ($("#personal")) return closeVault();
   epoch++;
   data = null;
   view = "vault";
@@ -98,7 +108,7 @@ function signedOut() {
       : method === "totp"
         ? '<label class="fieldlabel" for="code">Authenticator code</label><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>'
         : method === "recover"
-          ? '<label class="fieldlabel" for="code">One-time recovery code</label><input id="code" name="code" type="password" maxlength="64" required><small>Connect a replacement key. This signs out every session and retires the previous key.</small>'
+          ? '<label class="fieldlabel" for="code">One-time recovery code</label><input id="code" name="code" type="password" maxlength="64" required><small>Connect a replacement key. This signs out every session and retires ALL previous keys. If you have a spare, sign in with it instead.</small>'
           : '<p class="muted">Connect your security key and follow the browser prompt.</p>';
     $("#login button").textContent = reset
       ? "Reset with security key"
@@ -113,8 +123,20 @@ function input(name, label, value, max, type = "text") {
 }
 const nav = (key, label, count = "") =>
   `<button data-a="nav:${key}" class="${view === key ? "active" : ""}">${icon(key)}${label}<span class="count">${count}</span></button>`;
+function openVault(route) {
+  if (!("credentialless" in HTMLIFrameElement.prototype))
+    throw Error("Use Chromium with isolated frame support.");
+  $(".shell").classList.add("focused");
+  $(".workspace").innerHTML =
+    `<header><div class="row">${btn("menu", "menu", "Menu", "icon")}${brand}<span class="vaultLabel">Personal vault</span></div><button class="border" data-a="closeVault">${icon("lock")} Close vault</button></header><iframe id="personal" credentialless referrerpolicy="no-referrer" title="Personal Vaultwarden vault" sandbox="allow-scripts allow-same-origin allow-forms" src="https://127.0.0.1:8443/#/${route}"></iframe>`;
+}
 function shell() {
   if (!data) return;
+  if (
+    (view === "history" && !data.audit) ||
+    (view === "users" && !data.members)
+  )
+    view = "vault";
   root.innerHTML = `<div class="shell"><aside><div class="between">${brand}${btn("menu", "close", "Close menu", "mobile icon")}</div>
  <div><p class="navlabel">Personal</p>${nav("vault", "Personal vault")}
  <p class="navlabel">Workspace</p>${nav("folder", "Projects")}${data.members ? nav("users", "Team") : ""}${data.audit ? nav("history", "Audit log") : ""}
@@ -129,7 +151,7 @@ const actionButton = (action, label, cls = "border") =>
   `<button class="${cls}" data-a="${action}">${label}</button>`;
 function page() {
   if (view === "vault")
-    return `<div class="card unlock"><span class="mark big key">${icon("key")}</span><p class="eyebrow">Personal · Vaultwarden</p><h1>Your personal vault</h1><p class="muted">Open the stock web vault in a separate window. Create a test account with its own invented master password. Your browser encrypts each item before saving it.</p><button class="primary" data-a="openVault">Open web vault ${icon("key", 16)}</button><p class="foot">Lock the vault in its own window. Signing out here only ends your workspace session.</p></div>`;
+    return `<div class="card unlock"><span class="mark big key">${icon("key")}</span><p class="eyebrow">Personal · Vaultwarden</p><h1>Your personal vault</h1><p class="muted">Your browser encrypts each login inside the isolated Vaultwarden view. Use a separate, invented master password.</p><div class="row wrap"><button class="primary" data-a="openVault">Open vault ${icon("key", 16)}</button><button class="border" data-a="registerVault">Create test vault</button></div><p class="foot">Closing the vault ends this view. Vault activity won’t extend the five-minute workspace timer.</p></div>`;
   const p = data.project,
     can = (a) => data.permissions.includes(a);
   const heading = (h, t) => `<h1>${h}</h1><p class="muted">${t}</p>`;
@@ -153,15 +175,33 @@ function page() {
         .join("") +
       '</div><p class="eyebrow">Account security</p><div class="card">' +
       row(
-        data.securityKey ? "Security key" : "Authenticator code",
-        data.securityKey
+        data.keys.length ? "Security key" : "Authenticator code",
+        data.keys.length
           ? "Required with your password. Keep the recovery code offline."
           : "Switch to a device-bound security key with user verification.",
-        data.securityKey
+        data.keys.length
           ? '<span class="pill">Required</span>'
           : actionButton("enroll", "Add security key", "primary"),
       ) +
+      data.keys
+        .map((k) =>
+          row(
+            "Key · " + k.id.slice(-6),
+            (data.sessions.find((s) => s.id === data.sid).key_slot === k.id
+              ? "Used for this session · "
+              : "") +
+              "Added " +
+              time(k.created),
+            data.keys.length > 1
+              ? actionButton("remove:" + k.id, "Remove", "border danger")
+              : "<small>Only key</small>",
+          ),
+        )
+        .join("") +
       "</div><br>" +
+      (data.keys.length
+        ? `<div class="row wrap">${data.keys.length < data.keyLimit ? actionButton("add", "Add spare key", "primary") : ""}${actionButton("rotate", "Replace recovery code")}</div><p class="muted key-note">Key changes sign out every browser and issue a new recovery code.</p>`
+        : "") +
       (data.sessions.length > 1
         ? actionButton("others", "Sign out other sessions")
         : "")
@@ -239,10 +279,27 @@ function page() {
  }</div><br><div class="row wrap">${controls}</div>`
   );
 }
-function openForm(enroll) {
-  modal.innerHTML = `<form autocomplete="off" id="${enroll ? "enroll" : "projectForm"}"><div class="between"><h2>${enroll ? "Add security key" : "Edit preview"}</h2><button type="button" class="icon" data-a="close" aria-label="Close">${icon("close")}</button></div>
-  ${enroll ? "<p>Connect a test key with a PIN or biometric verification. This replaces code sign-in and signs out all sessions. Save your new recovery code.</p>" + input("password", "Confirm password", "", 128, "password") : ["LABEL", "SUFFIX"].map((k) => input(k, k, data.project.fields[k], 100)).join("")}
-  <p class="error" role="alert"></p><button class="primary">${enroll ? "Register key" : "Save changes"}</button></form>`;
+function openForm(enroll, purpose = "enroll", target = "") {
+  const title = {
+    enroll: "Add security key",
+    add: "Add spare key",
+    remove: "Remove key · " + target.slice(-6),
+    rotate: "Replace recovery code",
+  }[purpose];
+  const instructions = {
+    enroll:
+      "Connect a test key with user verification. This replaces code sign-in. Verify the key again after registration.",
+    add: "Verify with a registered key first. Then connect a different key and verify it twice.",
+    remove:
+      "Verify with another registered key. The selected key will stop working.",
+    rotate:
+      "Verify with a registered key. The previous recovery code will stop working.",
+  }[purpose];
+  modal.innerHTML = `<form autocomplete="off" id="${enroll ? "enroll" : "projectForm"}"><div class="between"><h2>${enroll ? title : "Edit preview"}</h2><button type="button" class="icon" data-a="close" aria-label="Close">${icon("close")}</button></div>
+  ${enroll ? `<p>${instructions} All sessions will end. Save your new recovery code.</p>` + input("password", "Confirm password", "", 128, "password") : ["LABEL", "SUFFIX"].map((k) => input(k, k, data.project.fields[k], 100)).join("")}
+  <p class="error" role="alert"></p><button class="primary">${enroll ? "Continue" : "Save changes"}</button></form>`;
+  modal.dataset.purpose = purpose;
+  modal.dataset.target = target;
   modal.showModal();
 }
 async function change(action, body = {}) {
@@ -254,24 +311,63 @@ async function change(action, body = {}) {
 async function keyFlow(purpose, fields) {
   const run = epoch;
   const { newPassword, ...proof } = fields;
-  const { ticket, publicKey } = await api("key-begin", { ...proof, purpose });
-  const credential = ["signin", "reset"].includes(purpose)
-    ? await navigator.credentials.get({
-        publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey),
-      })
-    : await navigator.credentials.create({
-        publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(publicKey),
+  let result = await api("key-begin", { ...proof, purpose });
+  while (result.ticket) {
+    const { ticket, publicKey, stage } = result;
+    if (purpose === "add" && stage === "register") {
+      const button = $("#enroll .primary");
+      button.textContent = "Register spare key";
+      button.type = "button";
+      button.disabled = false;
+      $("#enroll p").textContent =
+        "Disconnect the first key and connect the spare. Continue within 60 seconds.";
+      await new Promise((resolve, reject) => {
+        const cancel = () => reject(Error("Canceled"));
+        modal.addEventListener("close", cancel, { once: true });
+        button.onclick = (event) => {
+          event.preventDefault();
+          modal.removeEventListener("close", cancel);
+          button.onclick = null;
+          button.disabled = true;
+          resolve();
+        };
       });
-  if (run !== epoch) return;
-  const result = await api("key-finish", {
-    ticket,
-    newPassword,
-    credential: credential.toJSON(),
-  });
+      button.type = "submit";
+    }
+    if (stage === "confirm") {
+      const notice = $("#enroll p") || $("#factor");
+      notice.textContent =
+        "Verify the new key once more to finish registration.";
+    }
+    const credential =
+      stage === "register"
+        ? await navigator.credentials.create({
+            publicKey:
+              PublicKeyCredential.parseCreationOptionsFromJSON(publicKey),
+          })
+        : await navigator.credentials.get({
+            publicKey:
+              PublicKeyCredential.parseRequestOptionsFromJSON(publicKey),
+          });
+    if (
+      run !== epoch ||
+      (["enroll", "add", "remove", "rotate"].includes(purpose) && !modal.open)
+    )
+      return;
+    result = await api("key-finish", {
+      ticket,
+      newPassword,
+      credential: credential.toJSON(),
+    });
+  }
   if (!result.recovery) return change("state");
   signedOut();
-  root.innerHTML = `<div class="login"><div class="loginbox">${brand}<h1>Save your recovery code</h1><p class="muted">Keep this single-use code offline, separate from your password. Use it with your password to replace a lost key, or with your key to reset a password. It cannot unlock Vaultwarden.</p><code id="recovery"></code><button class="primary" data-a="done">I saved my code</button></div></div>`;
-  $("#recovery").textContent = result.recovery;
+  root.innerHTML = `<div class="login"><div class="loginbox">${brand}<h1>Save your recovery code</h1><p class="muted">This view closes in two minutes. Keep this single-use code offline, separate from your password. Use it with your password to replace a lost key, or with your key to reset a password. It cannot unlock Vaultwarden.</p><code id="recovery"></code><button class="primary" data-a="done">I saved my code</button></div></div>`;
+  const display = $("#recovery");
+  display.textContent = result.recovery;
+  setTimeout(() => {
+    if (display.isConnected) signedOut();
+  }, 120000);
 }
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -286,13 +382,19 @@ document.addEventListener("submit", async (e) => {
         await change("state");
       } else await keyFlow(fields.method, fields);
     } else if (form.id === "enroll")
-      await keyFlow("enroll", { ...fields, name: data.name });
+      await keyFlow(modal.dataset.purpose, {
+        ...fields,
+        name: data.name,
+        target: modal.dataset.target,
+      });
     else {
       await change("edit", { revision: data.project.revision, fields });
       modal.close();
       toast("Changes saved");
     }
   } catch (err) {
+    if (!form.isConnected) return;
+    if (form.id === "login") $("#method").onchange();
     form.querySelector(".error").textContent =
       err.name === "NotAllowedError"
         ? "Key request canceled or timed out."
@@ -305,6 +407,13 @@ document.addEventListener("submit", async (e) => {
 });
 modal.addEventListener("close", () => {
   if (!modal.open) modal.innerHTML = "";
+});
+window.addEventListener("pagehide", () => {
+  $("#personal")?.remove();
+  if ($("#recovery")) signedOut();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) location.reload();
 });
 document.addEventListener("visibilitychange", () => {
   if (data && !document.hidden)
@@ -326,17 +435,24 @@ document.addEventListener("click", async (e) => {
       $("#method").onchange();
       return;
     }
-    if (a === "openVault") {
-      window.open(
-        "https://127.0.0.1:8443/#/login",
-        "_blank",
-        "noopener,noreferrer",
-      );
-      return;
+    if (a === "openVault" || a === "registerVault") {
+      const current = await api("state");
+      if (
+        !data ||
+        current.sid !== data.sid ||
+        view !== "vault" ||
+        $("#personal")
+      )
+        return;
+      return openVault(a === "openVault" ? "login" : "register");
     }
+    if (a === "closeVault") return closeVault();
+    if (a === "nav" && $("#personal")) return closeVault(v);
     if (a === "menu") return $("aside").classList.toggle("open");
     if (a === "close") return modal.close();
-    if (a === "enroll" || a === "editProject") return openForm(a === "enroll");
+    if (["enroll", "add", "remove", "rotate"].includes(a))
+      return openForm(true, a, v);
+    if (a === "editProject") return openForm(false);
     if (a === "nav") {
       view = v;
       return await change("state");
