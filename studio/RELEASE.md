@@ -1,10 +1,11 @@
-# KeyPlover Studio 0.3.0-alpha.1
+# KeyPlover Studio 0.3.0-alpha.2
 
-This pre-release is for isolated testing with synthetic credentials only.
+This private lab build is for isolated testing with invented credentials only.
 
-- Follow four steps in KeyPlover to create a workspace account, enroll an authenticator, create or unlock a personal vault and print an Emergency Kit.
-- The browser generates and wraps the vault keys on the dedicated vault origin. The workspace receives a completion signal after a successful unlock and sync.
-- Print the one-page Emergency Kit or save it as a PDF. Record the manual authenticator key offline during step two. Passwords, keys and vault email stay off the generated sheet.
-- Resume interrupted setup after sign-in. Existing members can create a vault from Personal vault without repeating workspace enrollment.
+- Search six templates from New item. Enter a domain to prefill a login locally.
+- Create encrypted secure notes and logins. Wi-Fi, email, membership and software license templates use login records with an encrypted template field.
+- Edit related fields together, with Save and Cancel available on smaller screens. Vault unlock now shows progress.
 
-See the [Studio guide](README.md) for private HTTPS hosting and browser requirements. Use a separate profile per tester. This prototype has not undergone independent security review.
+Existing logins remain readable. The previous editor hides secure notes. Back up the entire installation before upgrading. Keep passwords and authenticator recovery material separately offline.
+
+See the [Studio guide](README.md) for private HTTPS hosting and browser requirements. This prototype has not undergone independent security review.
