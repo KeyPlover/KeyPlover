@@ -1,0 +1,284 @@
+"use strict";
+// Narrow adapter for the pinned Vaultwarden lab's PBKDF2 accounts and
+// authenticated Bitwarden type-2 fields. All key handles stay in this frame.
+const vault = (() => {
+  const subtle = crypto.subtle,
+    utf8 = new TextEncoder(),
+    text = new TextDecoder("utf-8", { fatal: true });
+  const bytes = (s) => utf8.encode(s),
+    b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b)));
+  const decode = (s) => Uint8Array.from(atob(s), (x) => x.charCodeAt(0));
+  const random = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const hmac = { name: "HMAC", hash: "SHA-256" };
+  const require = (ok) => {
+    if (!ok) throw Error("Unsupported vault data");
+  };
+  async function derive(input, salt, iterations) {
+    const key = await subtle.importKey("raw", input, "PBKDF2", false, [
+      "deriveBits",
+    ]);
+    return subtle.deriveBits(
+      { name: "PBKDF2", hash: "SHA-256", iterations, salt },
+      key,
+      256,
+    );
+  }
+  async function keys(raw) {
+    require(raw.length === 64);
+    try {
+      return {
+        aes: await subtle.importKey(
+          "raw",
+          raw.subarray(0, 32),
+          "AES-CBC",
+          false,
+          ["encrypt", "decrypt"],
+        ),
+        mac: await subtle.importKey("raw", raw.subarray(32), hmac, false, [
+          "verify",
+          "sign",
+        ]),
+      };
+    } finally {
+      raw.fill(0);
+    }
+  }
+  async function stretch(master) {
+    // First HKDF-Expand block for each of the two protocol labels.
+    const prk = await subtle.importKey("raw", master, hmac, false, ["sign"]);
+    const expand = async (label) =>
+      new Uint8Array(await subtle.sign("HMAC", prk, bytes(label + "\x01")));
+    return keys(
+      new Uint8Array([...(await expand("enc")), ...(await expand("mac"))]),
+    );
+  }
+  async function open(key, field) {
+    require(
+      typeof field === "string" &&
+        field.startsWith("2.") &&
+        field.length < 65536,
+    );
+    const parts = field.slice(2).split("|");
+    require(parts.length === 3);
+    const [iv, cipher, tag] = parts.map(decode);
+    require(
+      iv.length === 16 &&
+        tag.length === 32 &&
+        (await subtle.verify(
+          "HMAC",
+          key.mac,
+          tag,
+          new Uint8Array([...iv, ...cipher]),
+        )),
+    );
+    return new Uint8Array(
+      await subtle.decrypt({ name: "AES-CBC", iv }, key.aes, cipher),
+    );
+  }
+  async function seal(key, raw) {
+    const iv = random(16),
+      cipher = new Uint8Array(
+        await subtle.encrypt({ name: "AES-CBC", iv }, key.aes, raw),
+      );
+    const tag = await subtle.sign(
+      "HMAC",
+      key.mac,
+      new Uint8Array([...iv, ...cipher]),
+    );
+    return "2." + [iv, cipher, tag].map(b64).join("|");
+  }
+  let session = null,
+    serial = 0;
+  async function api(path, method = "GET", body, token) {
+    const headers = {};
+    if (token) headers.Authorization = "Bearer " + token;
+    if (body && !(body instanceof URLSearchParams)) {
+      headers["Content-Type"] = "application/json";
+      body = JSON.stringify(body);
+    }
+    const response = await fetch(path, {
+      method,
+      headers,
+      body,
+      credentials: "omit",
+      redirect: "error",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+    });
+    if (!response.ok) throw Error("Vault request failed");
+    const payload = await response.text();
+    return payload ? JSON.parse(payload) : null;
+  }
+  function lock() {
+    serial++;
+    session = null;
+  }
+  async function unlock(email, password) {
+    lock();
+    const run = serial;
+    email = email.trim().toLowerCase();
+    const pre = await api("/identity/accounts/prelogin", "POST", { email });
+    require(
+      pre.kdf === 0 &&
+        !pre.salt &&
+        Number.isInteger(pre.kdfIterations) &&
+        pre.kdfIterations >= 600000 &&
+        pre.kdfIterations <= 2000000,
+    );
+    const master = new Uint8Array(
+      await derive(bytes(password), bytes(email), pre.kdfIterations),
+    );
+    try {
+      require(run === serial);
+      const proof = b64(await derive(master, bytes(password), 1));
+      const result = await api(
+        "/identity/connect/token",
+        "POST",
+        new URLSearchParams({
+          grant_type: "password",
+          username: email,
+          password: proof,
+          scope: "api offline_access",
+          client_id: "web",
+          deviceType: "9",
+          deviceIdentifier: crypto.randomUUID(),
+          deviceName: "KeyPlover lab",
+        }),
+      );
+      require(
+        result.Kdf === 0 &&
+          result.KdfIterations === pre.kdfIterations &&
+          result.access_token,
+      );
+      require(run === serial);
+      const key = await keys(await open(await stretch(master), result.Key));
+      require(run === serial);
+      session = { key, token: result.access_token, records: new Map() };
+    } finally {
+      master.fill(0);
+    }
+  }
+  async function read() {
+    const s = session,
+      result = await api("/api/sync", "GET", undefined, s.token);
+    const records = new Map(),
+      items = [];
+    for (const c of result.ciphers) {
+      if (
+        c.deletedDate ||
+        c.archivedDate ||
+        c.organizationId ||
+        c.reprompt ||
+        c.type !== 1 ||
+        !c.login ||
+        c.viewPassword === false
+      )
+        continue;
+      require(/^[0-9a-f-]{36}$/i.test(c.id));
+      const key = c.key ? await keys(await open(s.key, c.key)) : s.key;
+      const field = async (value) =>
+        value == null ? "" : text.decode(await open(key, value));
+      let tag = "",
+        tagIndex = -1;
+      for (const [index, f] of (c.fields || []).entries()) {
+        if (f.type === 0 && (await field(f.name)) === "KeyPlover tag") {
+          tag = await field(f.value);
+          tagIndex = index;
+          break;
+        }
+      }
+      const i = {
+        id: c.id,
+        title: await field(c.name),
+        username: await field(c.login.username),
+        password: await field(c.login.password),
+        site: await field(c.login.uris?.[0]?.uri ?? c.login.uri),
+        notes: await field(c.notes),
+        favorite: c.favorite,
+        tag,
+        updated: c.revisionDate,
+      };
+      records.set(c.id, { key, c, tagIndex, original: i });
+      items.push(i);
+    }
+    require(s === session);
+    s.records = records;
+    s.owner = result.profile.id;
+    return items;
+  }
+  async function save(item) {
+    const s = session,
+      existing = s.records.get(item.id);
+    require(!item.id || existing?.c.edit === true);
+    let key = existing?.key,
+      wrapped = existing?.c.key;
+    if (!existing) {
+      const raw = random(64);
+      wrapped = await seal(s.key, raw);
+      key = await keys(raw);
+    }
+    const field = (value) => (value ? seal(key, bytes(value)) : null);
+    const c = existing?.c;
+    const fields = [...(c?.fields || [])];
+    if (existing?.tagIndex >= 0) fields.splice(existing.tagIndex, 1);
+    if (item.tag)
+      fields.push({
+        type: 0,
+        name: await field("KeyPlover tag"),
+        value: await field(item.tag),
+      });
+    const uris = [...(c?.login.uris || [])];
+    if (!existing || item.site !== existing.original.site) {
+      if (item.site)
+        uris[0] = {
+          match: uris[0]?.match ?? null,
+          uri: await field(item.site),
+          uriChecksum: await field(
+            b64(await subtle.digest("SHA-256", bytes(item.site))),
+          ),
+        };
+      else uris.shift();
+    }
+    const payload = {
+      encryptedFor: s.owner,
+      type: 1,
+      key: wrapped,
+      organizationId: null,
+      folderId: c?.folderId ?? null,
+      reprompt: 0,
+      name: await field(item.title),
+      notes: await field(item.notes),
+      favorite: !!item.favorite,
+      fields,
+      passwordHistory: c?.passwordHistory ?? null,
+      lastKnownRevisionDate: c?.revisionDate ?? null,
+      login: {
+        ...c?.login,
+        username: await field(item.username),
+        password: await field(item.password),
+        uris,
+        uri: uris[0]?.uri ?? null,
+      },
+    };
+    require(s === session);
+    const result = await api(
+      "/api/ciphers" + (c ? "/" + c.id : ""),
+      c ? "PUT" : "POST",
+      payload,
+      s.token,
+    );
+    return result.id;
+  }
+  async function remove(item) {
+    const s = session,
+      record = s.records.get(item.id);
+    require(record?.c.edit === true);
+    await api(
+      "/api/ciphers/" + record.c.id + "/delete",
+      "PUT",
+      undefined,
+      s.token,
+    );
+  }
+  return { unlock, read, save, remove, lock };
+})();

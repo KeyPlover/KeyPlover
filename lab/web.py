@@ -22,6 +22,7 @@ from .tunnel import bridge
 
 FILES = {
     "/": ("index.html", "text/html"),
+    "/ui.js": ("items/ui.js", "text/javascript"),
     "/app.js": ("app.js", "text/javascript"),
     "/style.css": ("style.css", "text/css"),
 }

@@ -1,0 +1,152 @@
+.listtop h1 {
+  overflow-wrap: anywhere;
+}
+.listtop button,
+.actions {
+  flex-shrink: 0;
+}
+.gold svg {
+  fill: #f4b442;
+  color: #df9417;
+}
+.item.selected {
+  background: #ddf2ea;
+  border-color: #c5e8db;
+}
+.item:hover:not(.selected) {
+  background: #f2f6f5;
+}
+.mark svg {
+  stroke-width: 1.9;
+}
+.detail {
+  background: linear-gradient(160deg, #f3f8f6, #fafbfa);
+}
+.detail .content {
+  max-width: 680px;
+}
+.detail .card {
+  box-shadow: 0 2px 6px #19362e05;
+}
+.detail .summary {
+  flex-wrap: wrap;
+}
+.sidebar-nav {
+  flex: 1;
+}
+aside .navtext {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+aside .count {
+  margin-left: auto;
+}
+aside button.navtag svg {
+  color: #8edbc3;
+}
+.search {
+  min-width: 0;
+}
+.search input::-webkit-search-cancel-button {
+  cursor: pointer;
+}
+.previewLabel {
+  padding: 12px 10px 20px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #bcd3d2;
+}
+.previewLabel b {
+  display: block;
+  color: #a1e6c6;
+  margin-bottom: 4px;
+}
+#dialog .row input {
+  flex: 1;
+  min-width: 0;
+}
+#dialog .primary {
+  margin-top: 16px;
+}
+#dialog textarea {
+  resize: vertical;
+  min-height: 80px;
+}
+#dialog .danger {
+  margin-top: 16px;
+}
+#dialog .between {
+  gap: 6px;
+}
+#dialog .between h2 {
+  margin: 0;
+}
+#dialog .row .border {
+  font-size: 13px;
+}
+#dialog .hint {
+  margin-top: 14px;
+}
+#app .loginbox .brand {
+  color: var(--nav);
+}
+#app .loginbox button {
+  width: 100%;
+}
+#app .loginbox small {
+  display: block;
+  margin-top: 18px;
+}
+.item-status {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 10px 22px 14px;
+  border-top: 1px solid var(--line);
+  margin-top: auto;
+}
+.listbody {
+  padding-bottom: 10px;
+}
+@media (max-width: 660px) {
+  header {
+    gap: 6px;
+    padding: 10px;
+  }
+  .item-status {
+    display: none;
+  }
+  header button {
+    padding: 9px;
+  }
+  .summary .actions {
+    margin-left: auto;
+  }
+  .summary {
+    gap: 12px;
+  }
+}
+.profile > div {
+  min-width: 0;
+}
+.profile strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.listtop h1 {
+  min-width: 0;
+}
+.item-status {
+  flex-shrink: 0;
+}
+@media (max-width: 660px) {
+  .list .item-status {
+    display: block;
+    text-align: center;
+  }
+  .summary .actions {
+    margin-left: 0;
+  }
+}

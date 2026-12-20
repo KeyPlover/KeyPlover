@@ -2,6 +2,12 @@
 
 Every run starts with an empty stock Vaultwarden and separate synthetic workspace accounts. Only invented data belongs here. The workspace cannot decrypt the personal vault, recover its master password or access OpenBao.
 
+## Preview the interface
+
+Run `python3 -m lab.preview` in the checkout. Open [the preview](http://127.0.0.1:18765/) on the same machine. To choose another port, pass the number as an argument. Stop with Ctrl+C. The loopback server serves six fixed assets and accepts no data. It has no account connection or machine credentials. Use invented data even in the preview.
+
+Try the slash shortcut to search, filter by tag, star a login, edit a note or generate a new password. On narrow screens, tap a row to enter its detail view. Refresh items reads the current tab's records. Reloading the page or locking the preview discards edits. The preview uses a temporary AES-GCM key in the tab and starts unlocked. The full lab below tests the Vaultwarden protocol.
+
 ## Prepare the lab
 
 Use Linux AMD64 with Python 3.12 or 3.13, local Docker Engine on a Unix socket, OpenSSL, a Chromium build supporting credentialless frames and WebAuthn JSON methods on PATH as `chromium`, iproute2 and util-linux with unprivileged user and network namespaces enabled. Prepare dependencies while connected, then run the lab in a private desktop terminal.
@@ -19,9 +25,10 @@ With uv, use `uv venv .venv` and `uv pip install fido2==2.3.0` before activation
 ## Sign in and open the vault
 
 1. Type `alice` at the launcher prompt to show the initial workspace password. In another private terminal, run `./kplo factor RUN_NAME alice` with the printed run name. Sign in with the username, password and six-digit code. Each 30-second step is accepted once.
-2. Choose **Personal vault → Create test vault**. The stock Vaultwarden client opens inside KeyPlover. Use a synthetic address such as `trial@example.com` and a distinct invented master password. Enter that password only in the Vaultwarden form. Create a login and inspect it. The vault account is independent of your workspace identity.
-3. Choose **Close vault** or switch to Projects from the menu. Reopen with **Open vault** and sign in again. The frame uses temporary storage tied to this document. Closing it reloads the workspace to discard that storage. Activities inside the vault do not renew workspace idle time. Save edits before leaving. Closing a view does not revoke independent Vaultwarden sessions. Type `new` to open a separate temporary profile.
-4. Type `quit` to remove the lab. Closing a window alone leaves it running. Images and build cache remain. No host port is published.
+2. Choose **Personal vault → Create test vault**. Register a synthetic account such as `trial@example.com` in the stock web client with a distinct invented master password. Keep the default PBKDF2 settings. Choose **Close setup** after registration.
+3. Choose **Open vault** and unlock the KeyPlover item editor with the vault email and master password. Choose **New item**, add an invented login and save it. Edit, generate, reveal, copy, favorite, filter by tag or move a login to trash. Refresh before editing across profiles. The editor supports personal logins with a primary website and one KeyPlover tag. Shared items, archived items, protected re-prompts, non-login items and trash management are outside this editor.
+4. Use **Lock vault** in the profile area to return to unlock. The editor locks after four idle minutes and masks revealed passwords after twelve seconds or when hidden. The system clipboard is outside the tab. **Close vault** and workspace navigation remove the isolated frame and reload the workspace. Closing the frame does not revoke independent Vaultwarden sessions. Vault activity cannot extend the separate workspace timer. Save edits before leaving.
+5. Type `new` to open a separate temporary profile. Type `quit` to remove the lab. Closing a window alone leaves it running. Images and build cache remain. The full lab publishes no host port.
 
 Workspace sessions expire after five idle minutes or 30 minutes total. Background checks never renew the idle timer. Account access lasts one hour. Revocation applies on the next request and the page checks every ten seconds and on return to the foreground.
 
@@ -53,6 +60,6 @@ The [team rules](CONFIGURATION.md#synthetic-accounts-and-teams) are shared with 
 
 ## Verification
 
-Run `python3 -m unittest discover -s tests` and, after image preparation, `./tests/web.sh`. The drill inspects browser requests for synthetic plaintext markers, reopens a saved login in a fresh stock browser context and inspects protected fields in a disposable Vaultwarden backup. It checks frame isolation and teardown, WebAuthn origin, expiry, replay, spare sign-in, retained-key removal, interrupted replacement, recovery rotation, password reset, session invalidation, TOTP custody and collaborative review.
+Run `python3 -m unittest discover -s tests` and, after image preparation, `./tests/web.sh`. The drill creates a stock login, unlocks and edits it in the custom client, adds and trashes a second login, and reopens the edited note in a fresh stock client. It checks request bodies and a disposable backup for synthetic plaintext markers and inspects protected fields. The preview is exercised at desktop and mobile widths. It checks frame isolation and teardown, WebAuthn origin, expiry, replay, spare sign-in, retained-key removal, interrupted replacement, recovery rotation, password reset, session invalidation, TOTP custody and collaborative review.
 
 Read the [security limitations](SECURITY.md#browser-lab) before extending this prototype. Workspace recovery is independent of [service disaster recovery](RECOVERY.md).

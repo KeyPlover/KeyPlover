@@ -106,6 +106,10 @@ def stack(vw, python, browser):
                     "SIGNUPS_ALLOWED=true",
                     "-v",
                     f"{ROOT}/lab/start-vault.sh:/init.sh:ro",
+                    "-v",
+                    f"{ROOT}/web/items:/web-vault/kp:ro",
+                    "-v",
+                    f"{ROOT}/web/style.css:/web-vault/base.css:ro",
                 ),
             )
             for _ in range(80):
@@ -188,6 +192,8 @@ def verify_storage(label, base):
         marker in raw
         for marker in (
             b"Fieldwork",
+            b"Changed in KeyPlover",
+            b"Studio desk",
             b"alice@keyplover.test",
             b"fieldwork.test",
             b"Synthetic vault interoperability check",

@@ -6,9 +6,11 @@
 
 ## Explore the interface
 
-![KeyPlover desktop lab showing the embedded stock Vaultwarden client](docs/vault.png)
+![KeyPlover custom login editor with synthetic preview items](docs/vault.png)
 
-Follow the [web walkthrough](WEB.md) to start the isolated desktop lab. A sandboxed stock Vaultwarden view encrypts personal items inside Chromium. Workspace users can enroll up to five WebAuthn security keys and recover a lost key or forgotten password with an offline code and their remaining factor. The interface has no machine-secret backend.
+For a visual trial, run `python3 -m lab.preview` and open [the loopback preview](http://127.0.0.1:18765/). It uses the same item interface with eight disposable sample logins and no backend. Reloading resets everything.
+
+Follow the [web walkthrough](WEB.md) to start the isolated desktop lab. A sandboxed KeyPlover item editor encrypts personal logins in Chromium and syncs them to stock Vaultwarden. Workspace users can enroll up to five WebAuthn security keys and recover a lost key or forgotten password with an offline code and their remaining factor. The interface has no machine-secret backend.
 
 ## Try it
 

@@ -35,6 +35,8 @@ def stock(browser, alice, click_action):
                     master,
                     secret,
                     "Fieldwork",
+                    "Studio desk",
+                    "Changed in KeyPlover",
                     "Synthetic vault interoperability check",
                     "alice@keyplover.test",
                 )
@@ -81,6 +83,7 @@ def stock(browser, alice, click_action):
         item = "Fieldwork"
         note = "Synthetic vault interoperability check"
         if restore:
+            note = "Changed in KeyPlover"
             click(item)
         else:
             click("Add item")
@@ -94,16 +97,51 @@ def stock(browser, alice, click_action):
             raise RuntimeError("item mismatch")
         page.get_by_role("button", name="Close").first.click()
         if not restore:
+            click_action(alice, "closeVault")
+            alice.locator('[data-a="openVault"]').wait_for()
+            click_action(alice, "openVault")
+            frame = alice.frame_locator("#personal")
+            frame.locator("#email").fill("trial@example.com")
+            assert alice.evaluate(
+                "document.querySelector('#personal').contentDocument===null"
+            )
+            frame.locator("#master").fill(master)
+            frame.locator("#unlock button").click()
+            frame.locator(".item").first.wait_for(timeout=7000)
+            click_action(frame, "reveal")
+            assert frame.locator(".password").inner_text() == secret
+            click_action(frame, "reveal")
+            click_action(frame, "editItem")
+            frame.locator("#notes").fill("Changed in KeyPlover")
+            frame.locator("#site").fill("https://fieldwork.test")
+            frame.locator("#tag").fill("Design")
+            frame.locator("#edit .primary").click()
+            frame.get_by_text("Changed in KeyPlover", exact=True).wait_for(timeout=6000)
+            click_action(frame, "favorite")
+            frame.locator('[aria-label="Remove favorite"]').wait_for(timeout=6000)
+            click_action(frame, "new")
+            frame.locator("#title").fill("Studio desk")
+            click_action(frame, "generate")
+            generated = frame.locator("#password").input_value()
+            frame.locator("#edit .primary").click()
+            frame.get_by_role("heading", name="Studio desk").wait_for(timeout=6000)
+            click_action(frame, "lock")
+            frame.locator("#email").fill("trial@example.com")
+            frame.locator("#master").fill(master)
+            frame.locator("#unlock button").click()
+            frame.get_by_role("heading", name="Studio desk").wait_for(timeout=7000)
+            assert frame.locator(".item").count() == 2
+            click_action(frame, "reveal")
+            assert frame.locator(".password").inner_text() == generated
+            click_action(frame, "reveal")
+
+            click_action(frame, "editItem")
+            click_action(frame, "delete")
+            click_action(frame, "confirmDelete")
+            frame.get_by_role("heading", name="Fieldwork").wait_for(timeout=6000)
+            frame.locator("#toast").wait_for(state="hidden")
             if Path("/shots").is_dir():
-                page.get_by_text(item, exact=True).first.wait_for()
-                page.get_by_text("Item added", exact=True).first.wait_for(
-                    state="hidden"
-                )
-                dismiss = page.get_by_text("Dismiss this checklist", exact=True)
-                if dismiss.is_visible():
-                    dismiss.click()
-                alice.screenshot(path="/shots/unified.png")
-            # Leave an unlocked frame. The replacement document must start empty.
+                alice.screenshot(path="/shots/live-custom.png")
             click_action(alice, "closeVault")
             alice.locator('[data-a="openVault"]').wait_for()
             assert not leaks
@@ -120,8 +158,68 @@ def stock(browser, alice, click_action):
 
         assert not leaks
     print(
-        "PASS  stock browser created, locked and reopened the item without plaintext request markers"
+        "PASS  stock to custom to stock login, edit, favorite, create, lock, trash and plaintext checks"
     )
+
+
+def preview(browser, base):
+    for width in (1360, 390):
+        page = browser.new_page(viewport={"width": width, "height": 820})
+        page.set_default_timeout(6000)
+        requests = []
+        page.on("request", lambda req, seen=requests: seen.append(req.url))
+        page.goto(base)
+        page.locator(".item").first.wait_for()
+        assert page.locator(".item").count() == 8
+        assert page.request.get(base + "api/state").status == 404
+        assert page.request.get(base + "items/store.js").status == 404
+        assert (
+            "connect-src 'none'"
+            in page.request.get(base).headers["content-security-policy"]
+        )
+        assert not page.evaluate(
+            "document.cookie || localStorage.length || sessionStorage.length"
+        )
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        if Path("/shots").is_dir():
+            page.screenshot(path=f"/shots/custom-{width}.png")
+        page.locator("input[type=search]").fill("orbit")
+        assert page.locator(".item").count() == 1
+        page.locator(".item").click()
+        page.get_by_role("heading", name="Orbit Mail").wait_for()
+        assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+        page.locator('[data-a="editItem"]').click()
+        old = page.locator("#password").input_value()
+        page.locator('[data-a="generate"]').click()
+        assert old != page.locator("#password").input_value()
+        page.locator("#title").fill("Test <sample>")
+        page.locator("#edit .primary").click()
+        page.get_by_role("heading", name="Test <sample>").wait_for()
+        assert not page.locator("sample").count()
+        page.reload()
+        page.locator(".item").first.wait_for()
+        assert "Test <sample>" not in page.locator("body").inner_text()
+        assert all(req.startswith(base) for req in requests)
+        page.close()
+    print(
+        "PASS  desktop and mobile preview, local requests only, edit, generation and reset"
+    )
+
+
+def check_preview(browser):
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    from lab.preview import Preview
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Preview) as http:
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        try:
+            preview(browser, f"http://127.0.0.1:{http.server_port}/")
+        finally:
+            http.shutdown()
+            thread.join()
 
 
 def run():
@@ -129,6 +227,8 @@ def run():
         browser = runtime.chromium.launch(
             args=["--ignore-certificate-errors-spki-list=" + pin]
         )
+
+        check_preview(browser)
 
         def click(page, key):
             page.locator(f'[data-a="{key}"]:visible').first.click()
