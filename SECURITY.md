@@ -15,6 +15,12 @@ No release is supported for real secrets. Use only a disposable local Docker env
 
 The lab has no offline credential fallback. The administrator refuses an initialized target. It replays only the synthetic recovery records described in [recovery](RECOVERY.md). The Docker socket is never mounted into a container. Lab containers use the Docker none logging driver. Host swap, diagnostics and crash behavior are outside these protections.
 
+## Review and VM boundaries
+
+The optional team database and checkout files contain plaintext synthetic templates. Keep them in a private local directory outside Git. Actor names simulate roles. Workspace owners can impersonate actors or change history. The approval check applies to `demo --approved` at admission. It provides no access control over standalone demos.
+
+The [VM drill](RECOVERY.md#two-host-drill-with-disposable-virtual-machines) additionally trusts the local kernel, system tools, hypervisor and user who holds all three media. It transfers synthetic recipient keys and the temporary owner password on separate unencrypted tmpfs-backed disks. Never attach these disks to other machines or publish them. The VM build uses no host Docker socket inside the guests.
+
 ## Cleanup
 
 Normal exits, test failures and handled interrupts trigger cleanup by random run label. A host failure or SIGKILL can prevent cleanup. Inspect only the affected run using the printed name, for example `docker ps -a --filter label=keyplover.lab=RUN_NAME`. Stop and remove only the listed lab containers after checking their identities. An interrupted parent may also leave a kp-archive-* directory in the temporary directory or kp-custodians-* and kp-owner-* directories in /dev/shm. Confirm ownership and the affected run before removing any remnants. No persistent database or host port is required.

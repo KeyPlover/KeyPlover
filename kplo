@@ -418,7 +418,13 @@ def exercise_phase(web, environment, recovering, bundle, owner, spec):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ["team"]:
+        from lab.team import cli
+
+        return cli(sys.argv[2:])
+    parser = argparse.ArgumentParser(
+        description=__doc__, epilog="Use ./kplo team --help for collaborative review."
+    )
     parser.add_argument("command", choices=["pull", "validate", "plan", "demo"])
     parser.add_argument(
         "--web", action="store_true", help="include the Chromium lock check"
@@ -437,7 +443,21 @@ def main():
     parser.add_argument(
         "--observed", type=Path, help="compare an observed synthetic base with plan"
     )
+    parser.add_argument(
+        "--approved", type=Path, help="use an approved team database revision"
+    )
+    parser.add_argument("--revision", type=int)
     args = parser.parse_args()
+    if (args.approved is not None or args.revision is not None) and not (
+        args.command == "demo"
+        and args.approved
+        and args.revision
+        and args.environment
+        and not args.spec
+    ):
+        parser.error(
+            "use demo --approved DB --revision N --environment NAME without --spec"
+        )
     if args.web and args.command not in ("pull", "demo"):
         parser.error("--web requires pull or demo")
     if args.environment and args.command == "validate":
@@ -453,7 +473,12 @@ def main():
     ):
         parser.error("choose --environment explicitly for custom fixtures")
     if args.command != "pull":
-        spec = load(args.spec or LAB.parent / "examples" / "project.json")
+        if args.approved:
+            from lab.team import approved
+
+            spec = approved(args.approved, args.revision, args.environment)
+        else:
+            spec = load(args.spec or LAB.parent / "examples" / "project.json")
         if args.command == "validate":
             print(
                 json.dumps(

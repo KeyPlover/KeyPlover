@@ -1,0 +1,18 @@
+#!/bin/bash
+[[ $$ == 1 && ${kp_phase:-} =~ ^(source|target)$ && ${kp_run:-} =~ ^[0-9a-f]{32}$ ]] || exit 1
+export PATH=/usr/bin:/bin HOME=/root
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm /sys/fs/cgroup
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /dev/shm
+mount -t cgroup2 none /sys/fs/cgroup
+mount -t ext4 /dev/vde /var || exit 1
+insmod /overlay.ko
+ip link set lo up
+dockerd --userland-proxy=false --bridge=none --iptables=false --ip6tables=false --ip-forward=false --ip-masq=false --exec-opt native.cgroupdriver=cgroupfs >/tmp/daemon 2>&1 &
+cd /app
+python3 -Bu tests/vm/guest.py
+echo o >/proc/sysrq-trigger
+sleep 10

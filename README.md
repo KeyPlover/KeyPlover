@@ -23,6 +23,11 @@ cd KeyPlover
 
 A successful run reports the elapsed time for the recovery phase and exits with code zero. Allow space in the local temporary directory and /dev/shm for the disposable recovery set. No backup, key or live service is retained. Images and build cache remain available for reuse.
 
+## Additional drills
+
+- [Two virtual hosts](RECOVERY.md#two-host-drill-with-disposable-virtual-machines) run the full web recovery test across two independent Linux boots on a single KVM host. The source VM exits before the target starts.
+- [Collaborative review](CONFIGURATION.md#editing-and-reviewing-a-shared-draft) lets simulated editors merge changes, inspect revisions, request corrections and approve the exact configuration for a demo. Run `python3 tests/review_demo.py` after the pull step.
+
 ## What the checks prove
 
 1. **Separate authority.** A privileged container initializes OpenBao 2.7.4. A separate broker receives a one-use [AppRole](https://openbao.org/docs/auth/approle/) grant through stdin. Its token lasts at most 60 seconds. Reads of adjacent configurations, history, role information, policy and snapshots fail. A fixed process under UID 65534 checks two exact values and cannot access the broker's token file.
