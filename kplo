@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""Run the KeyPlover synthetic lab on a local Docker Engine."""
+
+import argparse
+import json
+import os
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+LAB = Path(__file__).resolve().parent / "lab"
+BROWSER = "keyplover-local-browser:1.56.0"
+WEB = LAB.parent / "tests/browser"
+VW = "vaultwarden/server@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f"
+BAO = "openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
+PYTHON = (
+    "python@sha256:608ead88b4be5e5f73e861b3fc7cc07076c9565a907051140a252e4d7be36534"
+)
+
+
+def docker(*args, check=True, timeout=60):
+    return subprocess.run(
+        ["docker", *args], check=check, timeout=timeout, capture_output=True, text=True
+    )
+
+
+def ready(vault):
+    for _ in range(40):
+        result = docker(
+            "exec",
+            vault,
+            "curl",
+            "-fsS",
+            "--max-time",
+            "2",
+            "--cacert",
+            "/data/cert.pem",
+            "https://127.0.0.1:8443/api/config",
+            check=False,
+        )
+        if result.returncode == 0 and "version" in json.loads(result.stdout):
+            return
+        time.sleep(0.25)
+    raise RuntimeError("Vaultwarden unavailable")
+
+
+def wait_for(browser, marker):
+    for _ in range(90):
+        if (
+            docker(
+                "exec", browser, "test", "-e", "/tmp/" + marker, check=False
+            ).returncode
+            == 0
+        ):
+            return
+        if (
+            docker("exec", browser, "test", "-e", "/tmp/failed", check=False).returncode
+            == 0
+        ):
+            raise RuntimeError(
+                "web vault check failed: "
+                + docker("exec", browser, "cat", "/tmp/failed").stdout
+            )
+        time.sleep(0.4)
+    raise RuntimeError("web vault timeout")
+
+
+def demo(web):
+    prefix = "keyplover-" + secrets.token_hex(6)
+    print("Starting", prefix, flush=True)
+
+    def start(name, *args, network="none"):
+        full = prefix + "-" + name
+        docker(
+            "run",
+            "-d",
+            "--name",
+            full,
+            "--pull=never",
+            "--network",
+            network,
+            "--label",
+            "keyplover.lab=" + prefix,
+            "--log-driver=none",
+            "--security-opt=no-new-privileges",
+            "--pids-limit=128",
+            "--memory=512m",
+            "--ulimit",
+            "core=0",
+            *args,
+        )
+        return full
+
+    try:
+        vault = start(
+            "vault",
+            "--tmpfs",
+            "/data:mode=0700",
+            "-e",
+            "ROCKET_PORT=8443",
+            "-e",
+            "DOMAIN=https://localhost:8443",
+            "-e",
+            'ROCKET_TLS={certs="/data/cert.pem",key="/data/key.pem"}',
+            "-e",
+            "DISABLE_ICON_DOWNLOAD=true",
+            "-e",
+            "SIGNUPS_ALLOWED=" + ("true" if web else "false"),
+            "-v",
+            f"{LAB / 'start-vault.sh'}:/init.sh:ro",
+            VW,
+            "sh",
+            "/init.sh",
+        )
+        bao = start(
+            "bao",
+            "--tmpfs",
+            "/lab:uid=100,gid=1000,mode=0700",
+            "-v",
+            f"{LAB / 'bao.hcl'}:/config.hcl:ro",
+            "--entrypoint",
+            "bao",
+            BAO,
+            "server",
+            "-config=/config.hcl",
+        )
+        ready(vault)
+        print("PASS  stock Vaultwarden ready on separate loopback", flush=True)
+        if web:
+            browser = start(
+                "browser",
+                "--shm-size=256m",
+                "--tmpfs",
+                "/tmp:mode=1777",
+                "-v",
+                f"{WEB / 'locked.py'}:/locked.py:ro",
+                BROWSER,
+                "sleep",
+                "240",
+                network="container:" + vault,
+            )
+            docker("exec", "-d", browser, "python", "-B", "/locked.py")
+            wait_for(browser, "locked")
+            print("PASS  synthetic web vault created and locked", flush=True)
+        client = start(
+            "client",
+            "--read-only",
+            "--cap-drop=ALL",
+            "--cap-add=SETUID",
+            "--cap-add=SETGID",
+            "-v",
+            f"{LAB / 'worker.py'}:/app/worker.py:ro",
+            "-v",
+            f"{LAB / 'consumer.py'}:/app/consumer.py:ro",
+            PYTHON,
+            "sleep",
+            "180",
+            network="container:" + bao,
+        )
+        result = docker(
+            "exec",
+            client,
+            "python",
+            "-I",
+            "-B",
+            "/app/worker.py",
+            check=False,
+            timeout=90,
+        )
+        print(result.stdout, end="")
+        if result.returncode:
+            raise RuntimeError("workload checks failed")
+        ready(vault)
+        if web:
+            docker("exec", browser, "touch", "/tmp/finish")
+            wait_for(browser, "verified")
+            print("PASS  web vault remained locked")
+        print("PASS  Vaultwarden still available with OpenBao sealed")
+    finally:
+        remaining = docker("ps", "-aq", "--filter", "label=keyplover.lab=" + prefix)
+        ids = remaining.stdout.split()
+        if ids:
+            docker("container", "rm", "--force", "--volumes", *ids)
+        if docker(
+            "ps", "-aq", "--filter", "label=keyplover.lab=" + prefix
+        ).stdout.strip():
+            raise RuntimeError("lab cleanup incomplete: " + prefix)
+        print("Cleaned up", prefix)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["pull", "demo"])
+    parser.add_argument(
+        "--web", action="store_true", help="include the Chromium lock check"
+    )
+    args = parser.parse_args()
+    if os.getenv("DOCKER_HOST") and not os.environ["DOCKER_HOST"].startswith("unix://"):
+        raise RuntimeError("remote Docker hosts are unsupported")
+    endpoint = docker(
+        "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"
+    ).stdout.strip()
+    if not endpoint.startswith("unix://"):
+        raise RuntimeError("use a local Unix-socket Docker context")
+    for image in (VW, BAO, PYTHON):
+        if args.command == "pull":
+            print("Pulling", image, flush=True)
+            docker("pull", image, timeout=600)
+        elif docker("image", "inspect", image, check=False).returncode:
+            raise RuntimeError("missing image, run ./kplo pull first")
+    if args.command == "demo":
+        if args.web and docker("image", "inspect", BROWSER, check=False).returncode:
+            raise RuntimeError("run ./kplo pull --web first")
+        with tempfile.TemporaryDirectory() as config:
+            # Do not forward Docker client proxy settings to the lab.
+            os.environ.pop("DOCKER_CONTEXT", None)
+            os.environ.update(DOCKER_HOST=endpoint, DOCKER_CONFIG=config)
+            demo(args.web)
+    elif args.web:
+        print("Building the optional browser test image", flush=True)
+        docker("build", "-t", BROWSER, str(WEB), timeout=900)
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        main()
+    except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
+        print("Lab failed:", exc, file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,15 @@
+# Contributing to KeyPlover
+
+Start with a small issue describing the behavior, versions and expected result. Fork the repository, work on a branch and open a pull request. Never use live credentials, real account screenshots or production URLs. See [security reporting](SECURITY.md) for sensitive findings.
+
+Run from the root of a clean checkout.
+
+```sh
+python3 -m unittest discover -s tests -v
+./kplo pull --web
+./kplo demo --web
+```
+
+The unit tests use mocks. The browser run exercises both upstream services. Keep network-dependent installation in the pull step. Do not add host networking, port mappings, persistent data, user-supplied commands or secret-bearing logs. Include a negative test for each new permission. Verify teardown after a failure. Changes to credentials, policy, storage or image pins need a maintainer's security review.
+
+The launcher lives in `kplo`, the policy and integration checks in `lab/worker.py`, the fixed child in `lab/consumer.py`, and the headless lock test in `tests/browser/`. Keep findings and release evidence distinct from proposed features. Contributions must be original or appropriately licensed for distribution under AGPL-3.0-only.
