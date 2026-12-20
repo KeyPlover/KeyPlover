@@ -4,6 +4,7 @@ import hashlib
 import json
 import subprocess
 import sys
+from pathlib import Path
 
 from .common import CURRENT, PRIVATE, entry, require
 
@@ -83,6 +84,12 @@ def run(action):
         )
         require(result.returncode == 0, "archive encryption failed")
         sys.stdout.buffer.write(result.stdout)
+    elif action == "export-key":
+        sys.stdout.write(json.dumps([Path(KEY).read_text(), Path(CERT).read_text()]))
+    elif action == "load-key":
+        key, cert = json.load(sys.stdin)
+        Path(KEY).write_text(key)
+        Path(CERT).write_text(cert)
     elif action == "open":
         archive = sys.stdin.buffer.read()
         require(decrypt(archive[:-16]).returncode != 0, "truncated archive accepted")

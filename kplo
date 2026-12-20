@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import multiprocessing
 import os
 import secrets
 import signal
@@ -11,6 +12,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+
+from lab.common import Failure
+from lab.profiles import load, report
+from lab.recovery import RecoverySet, write_once
 
 LAB = Path(__file__).resolve().parent / "lab"
 BROWSER = "keyplover-local-browser:1.56.0"
@@ -74,7 +79,69 @@ def wait_for(browser, marker):
     raise RuntimeError("web vault timeout")
 
 
-def demo(web, environment):
+def demo(web, environment, spec):
+    run_id = secrets.token_hex(16)
+    with (
+        tempfile.TemporaryDirectory(prefix="kp-archive-") as archive,
+        tempfile.TemporaryDirectory(dir="/dev/shm", prefix="kp-custodians-") as keys,
+        tempfile.TemporaryDirectory(dir="/dev/shm", prefix="kp-owner-") as owner,
+    ):
+        for recovering in (False, True):
+            # A fresh process has no access to the prior process's in-memory state.
+            job = multiprocessing.get_context("fork").Process(
+                target=phase,
+                args=(
+                    web,
+                    environment,
+                    recovering,
+                    archive,
+                    keys,
+                    owner,
+                    run_id,
+                    None if recovering else spec,
+                ),
+            )
+            start = time.monotonic()
+            job.start()
+            try:
+                job.join()
+            finally:
+                if job.is_alive():
+                    job.terminate()
+                    job.join()
+            if job.exitcode != 0:
+                raise RuntimeError("isolated phase failed")
+            if recovering:
+                print(
+                    f"PASS  independent recovery and checks in {time.monotonic() - start:.1f}s"
+                )
+            else:
+                print(
+                    "PASS  source containers and process removed before restore",
+                    flush=True,
+                )
+
+
+def phase(web, environment, recovering, archive, keys, owner, run_id, spec):
+    try:
+        exercise_phase(
+            web,
+            environment,
+            recovering,
+            RecoverySet(archive, keys, environment, run_id),
+            Path(owner),
+            spec,
+        )
+    except Exception as error:  # noqa: BLE001 - never include payloads or diagnostics
+        print(
+            "Phase failed:",
+            str(error) if isinstance(error, RuntimeError) else type(error).__name__,
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
+def exercise_phase(web, environment, recovering, bundle, owner, spec):
     prefix = "keyplover-" + secrets.token_hex(6)
     print("Starting", prefix, "for demo/" + environment, flush=True)
 
@@ -114,7 +181,9 @@ def demo(web, environment):
             "-e",
             "DISABLE_ICON_DOWNLOAD=true",
             "-e",
-            "SIGNUPS_ALLOWED=" + ("true" if web else "false"),
+            "SIGNUPS_ALLOWED=" + ("true" if web and not recovering else "false"),
+            "-e",
+            "KP_RESTORE=" + str(int(recovering)),
             "-v",
             f"{LAB / 'start-vault.sh'}:/init.sh:ro",
             VW,
@@ -148,7 +217,7 @@ def demo(web, environment):
                 network=network,
             )
 
-        admin = service("admin", ["admin", "configuration"])
+        admin = service("admin", ["admin", "configuration", "profiles"])
         custody = service("custody", ["custody"])
 
         def server(name):
@@ -204,16 +273,45 @@ def demo(web, environment):
         def exercise(client):
             return invoke(client, "worker", "run", control("issue"))
 
+        def seal_record(name, data):
+            encrypted = invoke(custody, "custody", "save", data)
+            bundle.save(name, encrypted, invoke(custody, "custody", "export-key"))
+
+        def read_record(name):
+            encrypted, key = parts[name]
+            invoke(custody, "custody", "load-key", key)
+            return invoke(custody, "custody", "open", encrypted)
+
         def collect(node, phase):
             raw = docker("exec", node, "cat", "/lab/audit.jsonl", payload=b"").stdout
-            return invoke(custody, "custody", phase, raw)
+            invoke(custody, "custody", phase, raw)
+            if phase == "before":
+                seal_record("audit", raw)
 
-        bao = server("bao")
+        if recovering:
+            parts = bundle.load()
+            db = read_record("vault")
+            if not db.startswith(b"SQLite format 3\x00"):
+                raise RuntimeError("invalid database backup")
+            docker(
+                "exec",
+                "-i",
+                vault,
+                "sh",
+                "-ec",
+                "umask 077; cat >/data/import && mv /data/import /data/db.sqlite3",
+                payload=db,
+            )
+            control("load-ledger", read_record("ledger"))
+            checkpoint = invoke(custody, "custody", "before", read_record("audit"))
+        bao = server("target" if recovering else "source")
         ready(vault)
         print("PASS  stock Vaultwarden ready on separate loopback", flush=True)
         if web:
             browser = start(
                 "browser",
+                "-e",
+                "KP_RESTORE=" + str(int(recovering)),
                 "--shm-size=256m",
                 "--tmpfs",
                 "/tmp:mode=1777",
@@ -224,59 +322,89 @@ def demo(web, environment):
                 "420",
                 network="container:" + vault,
             )
+            if not recovering:
+                write_once(
+                    owner / "password", (secrets.token_urlsafe(27) + "aA1!").encode()
+                )
+            docker(
+                "exec",
+                "-i",
+                browser,
+                "sh",
+                "-ec",
+                "umask 077; cat >/tmp/password",
+                payload=(owner / "password").read_bytes(),
+            )
             docker("exec", "-d", browser, "python", "-B", "/locked.py")
             wait_for(browser, "locked")
-            print("PASS  synthetic web vault created and locked", flush=True)
-        control("init")
-        client = broker("broker")
-        handle = exercise(client)
-        print(
-            "PASS  isolated bootstrap, one-use AppRole, scoped reads and child credential isolation",
-            flush=True,
-        )
-        control("revoke", handle)
-        invoke(client, "worker", "denied")
-        print("PASS  revocation blocks launch", flush=True)
-        control("stage")
-        control("revoke", exercise(client))
-        control("resume")
-        control("revoke", exercise(client))
-        control("rollback")
-        control("revoke", exercise(client))
-        print(
-            "PASS  interrupted publish, stale CAS, idempotent retry and credential-safe rollback",
-            flush=True,
-        )
-        docker("container", "rm", "--force", client)
-        archive = invoke(custody, "custody", "save", control("snapshot"))
-        control("rotate")
-        checkpoint = collect(bao, "before")
-        docker("container", "rm", "--force", "--volumes", bao)
-        target = server("restore")
-        control("restore", invoke(custody, "custody", "open", archive))
-        print(
-            "PASS  fresh Raft restore, truncated archive rejection and post-snapshot revocation replay",
-            flush=True,
-        )
-        control("checkpoint", checkpoint)
-        client = broker("recovered")
-        control("revoke", exercise(client))
-        invoke(client, "worker", "denied")
-        exercise(client)
-        collect(target, "after")
-        print(
-            "PASS  restored access boundaries and matching audit events from both servers",
-            flush=True,
-        )
-        control("seal")
-        invoke(client, "worker", "sealed")
-        print("PASS  sealed backend prevents a new launch")
+            print(
+                "PASS  restored web login, item contents and lock"
+                if recovering
+                else "PASS  synthetic web vault created and locked",
+                flush=True,
+            )
+        if not recovering:
+            control("init", json.dumps(spec).encode())
+            client = broker("broker")
+            handle = exercise(client)
+            print(
+                "PASS  isolated bootstrap, one-use AppRole, scoped reads and child credential isolation",
+                flush=True,
+            )
+            control("revoke", handle)
+            invoke(client, "worker", "denied")
+            print("PASS  revocation blocks launch", flush=True)
+            control("stage")
+            control("revoke", exercise(client))
+            control("resume")
+            control("revoke", exercise(client))
+            control("rollback")
+            control("revoke", exercise(client))
+            print(
+                "PASS  interrupted publish, stale CAS, idempotent retry and credential-safe rollback",
+                flush=True,
+            )
+            docker("container", "rm", "--force", client)
+            seal_record("raft", control("snapshot"))
+            control("rotate")
+            seal_record("ledger", control("ledger"))
+            collect(bao, "before")
+            docker("exec", vault, "/vaultwarden", "backup")
+            database = docker(
+                "exec", vault, "sh", "-ec", "cat /data/db_*.sqlite3", payload=b""
+            ).stdout
+            seal_record("vault", database)
+            bundle.commit()
+            print(
+                "PASS  independent encrypted database, snapshot, ledger and audit exports",
+                flush=True,
+            )
+        else:
+            control("restore", read_record("raft"))
+            print(
+                "PASS  fresh Raft restore, truncated archive rejection and post-snapshot revocation replay",
+                flush=True,
+            )
+            control("checkpoint", checkpoint)
+            client = broker("recovered")
+            control("revoke", exercise(client))
+            invoke(client, "worker", "denied")
+            exercise(client)
+            collect(bao, "after")
+            print(
+                "PASS  restored access boundaries and matching audit events from both servers",
+                flush=True,
+            )
+            control("seal")
+            invoke(client, "worker", "sealed")
+            print("PASS  sealed backend prevents a new launch")
         ready(vault)
         if web:
             docker("exec", browser, "touch", "/tmp/finish")
             wait_for(browser, "verified")
             print("PASS  web vault remained locked")
-        print("PASS  Vaultwarden still available with OpenBao sealed")
+        if recovering:
+            print("PASS  Vaultwarden still available with OpenBao sealed")
     finally:
         remaining = docker("ps", "-aq", "--filter", "label=keyplover.lab=" + prefix)
         ids = remaining.stdout.split()
@@ -291,47 +419,61 @@ def demo(web, environment):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["pull", "plan", "demo"])
+    parser.add_argument("command", choices=["pull", "validate", "plan", "demo"])
     parser.add_argument(
         "--web", action="store_true", help="include the Chromium lock check"
     )
     parser.add_argument(
         "--environment",
         choices=["dev", "staging"],
-        default="dev",
+        default=None,
         help="choose the synthetic configuration",
     )
+    parser.add_argument(
+        "--spec",
+        type=Path,
+        help="synthetic project JSON (defaults to examples/project.json)",
+    )
+    parser.add_argument(
+        "--observed", type=Path, help="compare an observed synthetic base with plan"
+    )
     args = parser.parse_args()
-    if args.command == "plan":
-        from lab.admin import fixture
-        from lab.configuration import preview, rollback
-
-        initial = fixture()
-        changed = fixture("updated = 🪶\n")
-        reverted = rollback(initial, changed)
-        rows = [
-            ("import", {}, initial),
-            ("update", initial, changed),
-            ("rollback", changed, reverted),
-        ]
-        print(
-            json.dumps(
-                {
-                    "project": "demo",
-                    "environment": args.environment,
-                    "dry_run": True,
-                    "changes": [
-                        {
-                            "operation": op,
-                            "fields": preview(live, json.dumps(candidate)),
-                        }
-                        for op, live, candidate in rows
-                    ],
-                },
-                indent=2,
+    if args.web and args.command not in ("pull", "demo"):
+        parser.error("--web requires pull or demo")
+    if args.environment and args.command == "validate":
+        parser.error("validate always checks all environments")
+    if args.observed and args.command != "plan":
+        parser.error("--observed requires plan")
+    if args.command == "pull" and (args.spec or args.environment):
+        parser.error("pull does not read configurations")
+    if (
+        args.command in ("plan", "demo")
+        and (args.spec or args.observed)
+        and not args.environment
+    ):
+        parser.error("choose --environment explicitly for custom fixtures")
+    if args.command != "pull":
+        spec = load(args.spec or LAB.parent / "examples" / "project.json")
+        if args.command == "validate":
+            print(
+                json.dumps(
+                    {
+                        "valid": True,
+                        "project": "demo",
+                        "environments": ["dev", "staging"],
+                    }
+                )
             )
-        )
-        return
+            return
+        args.environment = args.environment or "dev"
+        if args.command == "plan":
+            preview = report(
+                spec, args.environment, load(args.observed) if args.observed else None
+            )
+            print(json.dumps(preview, indent=2))
+            if preview["blocked"]:
+                sys.exit(3)
+            return
     if os.getenv("DOCKER_HOST") and not os.environ["DOCKER_HOST"].startswith("unix://"):
         raise RuntimeError("remote Docker hosts are unsupported")
     endpoint = docker(
@@ -352,7 +494,7 @@ def main():
             # Do not forward Docker client proxy settings to the lab.
             os.environ.pop("DOCKER_CONTEXT", None)
             os.environ.update(DOCKER_HOST=endpoint, DOCKER_CONFIG=config)
-            demo(args.web, args.environment)
+            demo(args.web, args.environment, spec)
     elif args.web:
         print("Building the optional browser test image", flush=True)
         docker("build", "-t", BROWSER, str(WEB), timeout=900)
@@ -362,6 +504,9 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         main()
+    except Failure as exc:
+        print("Invalid synthetic configuration:", exc, file=sys.stderr)
+        sys.exit(2)
     except (RuntimeError, subprocess.SubprocessError, OSError) as exc:
         print("Lab failed:", exc, file=sys.stderr)
         sys.exit(1)

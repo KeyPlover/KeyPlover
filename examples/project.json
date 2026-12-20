@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "project": "demo",
+  "defaults": {
+    "LABEL": "KeyPlover",
+    "SUFFIX": "🪶",
+    "MESSAGE": "  ${LABEL} = ${SUFFIX}\nsecond line\n",
+    "DEMO_TOKEN": {"generate": true}
+  },
+  "environments": {
+    "dev": {
+      "base": {"LABEL": "Development"},
+      "preview": {"SUFFIX": "new build", "LABEL": "Preview"}
+    },
+    "staging": {
+      "base": {"LABEL": "Staging"},
+      "preview": {"SUFFIX": "", "MESSAGE": "${LABEL}\n${SUFFIX}"}
+    }
+  },
+  "mapping": {"MESSAGE": "DEMO_MESSAGE", "DEMO_TOKEN": "DEMO_TOKEN"}
+}

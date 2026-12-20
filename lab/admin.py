@@ -9,6 +9,7 @@ import urllib.error
 
 from .common import (
     CURRENT,
+    ENVIRONMENT,
     NEIGHBORS,
     PRIVATE,
     Status,
@@ -18,6 +19,7 @@ from .common import (
     require,
 )
 from .configuration import Publisher, import_record, preview, rollback
+from .profiles import config, validate
 
 BOOT = PRIVATE / "bootstrap"
 POLICY = 'path "' + CURRENT + '" { capabilities = ["read"] }'
@@ -69,6 +71,11 @@ def enable(root):
     )
 
 
+def profile(name):
+    spec = json.loads((PRIVATE / "profile").read_text())
+    return config(spec, ENVIRONMENT, name, fixture()["DEMO_TOKEN"])
+
+
 def setup():
     init = initialize()
     BOOT.write_text(json.dumps(init))
@@ -82,7 +89,7 @@ def setup():
     for path in NEIGHBORS:
         api(path, fixture(), root)
     publisher = Publisher(root)
-    first = import_record(json.dumps(fixture()))
+    first = profile("base")
     publisher.publish(publisher.stage(first, 0))
     require(publisher.current() == first, "import mismatch")
     (PRIVATE / "neighbors").write_text(
@@ -93,10 +100,10 @@ def setup():
 def configure(p, action):
     if action == "stage":
         initial = p.current()
-        proposed = json.dumps(fixture("updated = 🪶\n"))
+        proposed = json.dumps(profile("preview"))
         changes = preview(initial, proposed)
         require(
-            changes == ["DEMO_MESSAGE", "DEMO_TOKEN"] and p.current() == initial,
+            "DEMO_TOKEN" in changes and p.current() == initial,
             "preview failed",
         )
         p.stage(import_record(proposed), 1)
@@ -205,14 +212,60 @@ def restore(init, p):
     )
 
 
+STATE = ("bootstrap", "probe", "old-grant", "expected", "neighbors", "replacement")
+
+
+def export_ledger(p):
+    require(p.current() == p.version(4)["values"], "uncommitted recovery revision")
+    print(
+        json.dumps(
+            {
+                "format": 1,
+                "path": CURRENT,
+                "base": 3,
+                "head": 4,
+                "committed": digest(p.current()),
+                "state": {k: (PRIVATE / k).read_text() for k in STATE},
+            }
+        )
+    )
+
+
+def load_ledger(record):
+    require(
+        record["format"] == 1
+        and record["path"] == CURRENT
+        and record["base"] == 3
+        and record["head"] == 4,
+        "wrong journal scope or revision",
+    )
+    state = record["state"]
+    require(
+        set(state) == set(STATE)
+        and digest(import_record(state["replacement"])) == record["committed"],
+        "incomplete recovery journal",
+    )
+    for key in STATE:
+        with (PRIVATE / key).open("x") as dest:
+            dest.write(state[key])
+
+
 def run(action):
+    if action == "load-ledger":
+        load_ledger(json.load(sys.stdin))
+        return
     if action == "init":
+        spec = json.load(sys.stdin)
+        validate(spec)
+        (PRIVATE / "profile").write_text(json.dumps(spec))
         setup()
         return
     init = json.loads(BOOT.read_text())
     root = init["root_token"]
     p = Publisher(root)
-    if action in ("stage", "resume", "rollback"):
+    if action == "ledger":
+        export_ledger(p)
+    elif action in ("stage", "resume", "rollback"):
         configure(p, action)
     elif action == "issue":
         print(json.dumps({"grant": grant(root), "expected": digest(p.current())}))
