@@ -3,8 +3,9 @@
 import hashlib
 import json
 import secrets
+from urllib.parse import urlsplit
 
-from .access import DEFAULTS, active, log
+from .access import active, log, member_team
 from .common import Failure, require
 
 ERROR = "Security key verification failed"
@@ -69,7 +70,7 @@ def ceremony(db, body, now, origin, raw, action):
     from .sessions import check_password, derive, session, start_session
 
     server = Fido2Server(
-        PublicKeyCredentialRpEntity(id="localhost", name="KeyPlover lab"),
+        PublicKeyCredentialRpEntity(id=urlsplit(origin).hostname, name="KeyPlover lab"),
         verify_origin=lambda value: value == origin,
         verify_top_origin=reject_cross_origin,
     )
@@ -131,7 +132,7 @@ def ceremony(db, body, now, origin, raw, action):
     ).fetchone()
     require(row, ERROR)
     name, purpose, sid, serialized = row
-    require(active(db, name, DEFAULTS[name]), ERROR)
+    require(active(db, name, member_team(db, name)), ERROR)
     if sid:
         require(
             session(db, raw, now)[:2] == (sid, name) and body.get("session") == sid,

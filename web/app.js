@@ -38,6 +38,7 @@ function signedOut() {
   epoch++;
   data = null;
   view = "vault";
+  document.title = "Sign in · KeyPlover";
   modal.close();
   modal.innerHTML = "";
   $("#toast").textContent = "";
@@ -68,18 +69,26 @@ function signedOut() {
         : "Sign in";
   };
   $("#method").onchange();
+  window.studio?.start().catch(() => toast("Setup unavailable"));
 }
 function input(name, label, value, max, type = "text") {
   return `<label class="fieldlabel" for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" maxlength="${max}" value="${esc(value)}" ${["title", "name", "password"].includes(name) ? "required" : ""}>`;
 }
 const nav = (key, label, count = "") =>
-  `<button data-a="nav:${key}" class="${view === key ? "active" : ""}">${icon(key)}${label}<span class="count">${count}</span></button>`;
-function openVault(route) {
+  `<button data-a="nav:${key}" class="${view === key ? "active" : ""}" ${view === key ? 'aria-current="page"' : ""}>${icon(key)}${label}<span class="count">${count}</span></button>`;
+async function openVault(route) {
+  const target = window.studio
+    ? "https://127.0.0.1:8443/gate#" + (await api("pass")).ticket + "." + route
+    : "https://127.0.0.1:8443/" +
+      (route === "login" ? "kp/index.html" : "#/register");
   if (!("credentialless" in HTMLIFrameElement.prototype))
     throw Error("Use Chromium with isolated frame support.");
   $(".shell").classList.add("focused");
   $(".workspace").innerHTML =
-    `<header><div class="row">${btn("menu", "menu", "Menu", "icon")}${brand}<span class="vaultLabel">Personal vault</span></div><button class="border" data-a="closeVault">${icon("lock")} ${route === "login" ? "Close vault" : "Close setup"}</button></header><iframe id="personal" credentialless referrerpolicy="no-referrer" title="KeyPlover personal vault" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms" src="https://127.0.0.1:8443/${route === "login" ? "kp/index.html" : "#/register"}"></iframe>`;
+    (route === "login"
+      ? `<div class="vault-return">${btn("menu", "menu", "Workspace menu")}<button data-a="closeVault" title="Close vault and return to workspace" aria-label="Close vault">${brand}${icon("back", 16)}</button></div>`
+      : `<header><div class="row">${btn("menu", "menu", "Menu", "icon")}${brand}<span class="vaultLabel">Personal vault</span></div><button class="border" data-a="closeVault">${icon("lock")} Close setup</button></header>`) +
+    `<iframe id="personal" credentialless referrerpolicy="no-referrer" title="KeyPlover personal vault" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms" src="${target}"></iframe>`;
 }
 function shell() {
   if (!data) return;
@@ -88,15 +97,39 @@ function shell() {
     (view === "users" && !data.members)
   )
     view = "vault";
-  root.innerHTML = `<div class="shell"><aside><div class="between">${brand}${btn("menu", "close", "Close menu", "mobile icon")}</div>
- <div><p class="navlabel">Personal</p>${nav("vault", "Personal vault")}
- <p class="navlabel">Workspace</p>${nav("folder", "Projects")}${data.members ? nav("users", "Team") : ""}${data.audit ? nav("history", "Audit log") : ""}
- <p class="navlabel">Security</p>${nav("device", "Sessions")}</div>
- <div class="profile"><span class="avatar">${cap(data.name[0])}</span><div><strong>${cap(data.name)}</strong><small>${cap(data.team)}</small></div>${btn("logout", "lock", "Sign out")}</div></aside>
- <section class="workspace"><header>${btn("menu", "menu", "Menu", "mobile icon")}
- <div class="inline muted">${icon("shield")} Isolated workspace</div>${btn("refresh", "refresh", "Refresh", "border")}</header>
- <div class="page"><div class="content">${page()}</div></div>
- </section></div>`;
+  const sections = {
+    vault: "Personal vault",
+    folder: "Projects",
+    users: "Team",
+    history: "Audit log",
+    device: "Sessions",
+  };
+  const section = sections[view];
+  document.title = section + " · KeyPlover";
+  root.innerHTML = `<div class="shell"><aside>
+  <div class="between">${brand}${btn("menu", "close", "Close menu", "mobile icon")}</div>
+  <div class="profile"><span class="avatar">${esc(cap(data.name[0]))}</span><div><strong>${esc(cap(data.name))}</strong><small>${esc(cap(data.team))}</small></div></div>
+  <nav aria-label="Workspace navigation">${nav("vault", "Personal vault")}
+  <p class="navlabel">Workspace</p>${nav("folder", "Projects")}${data.members ? nav("users", "Team", data.members.length) : ""}${data.audit ? nav("history", "Audit log") : ""}
+  <p class="navlabel">Security</p>${nav("device", "Sessions", data.sessions.length)}</nav>
+  <button data-a="logout">${icon("lock")}Sign out</button></aside>
+  <section class="workspace"><header>${btn("menu", "menu", "Menu", "mobile icon")}
+  <div class="row location">${icon(view, 17)}${section}</div>
+  <div class="row"><span class="inline muted">${icon("shield", 15)} Isolated workspace</span>${btn("refresh", "refresh", "Refresh")}</div></header>
+  <div class="page"><div class="content">${page()}</div></div>
+  </section></div>`;
+  const filter = $("#filter");
+  if (filter)
+    filter.oninput = () => {
+      const term = filter.value.trim().toLowerCase();
+      const rows = document.querySelectorAll(".page .data");
+      let matches = 0;
+      for (const row of rows) {
+        row.hidden = !row.textContent.toLowerCase().includes(term);
+        if (!row.hidden) matches++;
+      }
+      $("#noMatches").hidden = matches > 0;
+    };
 }
 const actionButton = (action, label, cls = "border") =>
   `<button class="${cls}" data-a="${action}">${label}</button>`;
@@ -106,6 +139,8 @@ function page() {
   const p = data.project,
     can = (a) => data.permissions.includes(a);
   const heading = (h, t) => `<h1>${h}</h1><p class="muted">${t}</p>`;
+  const filter = (label) =>
+    `<label class="search">${icon("search", 16)}<input id="filter" type="search" autocomplete="off" placeholder="${label}" aria-label="${label}"></label><p id="noMatches" role="status" hidden>No matches found</p>`;
   const row = (head, desc, tail) =>
     `<div class="data between"><div><strong>${esc(head)}</strong><small>${esc(desc)}</small></div>${tail}</div>`;
   if (view === "device")
@@ -149,7 +184,17 @@ function page() {
           ),
         )
         .join("") +
-      "</div><br>" +
+      "</div>" +
+      (window.studio
+        ? '<div class="card">' +
+          row(
+            "Emergency kit",
+            "Print a private backup sheet with blank spaces for sensitive details.",
+            actionButton("kit", "Print / Save PDF"),
+          ) +
+          "</div>"
+        : "") +
+      "<br>" +
       (data.keys.length
         ? `<div class="row wrap">${data.keys.length < data.keyLimit ? actionButton("add", "Add spare key", "primary") : ""}${actionButton("rotate", "Replace recovery code")}</div><p class="muted key-note">Key changes sign out every browser and issue a new recovery code.</p>`
         : "") +
@@ -160,6 +205,10 @@ function page() {
   if (view === "users")
     return (
       heading("Team", "Membership and access to this workspace.") +
+      (data.team === "owners"
+        ? actionButton("invite", "Invite member", "primary")
+        : "") +
+      filter("Search members or roles") +
       '<div class="card">' +
       data.members
         .map((m) =>
@@ -168,7 +217,7 @@ function page() {
             cap(m.team),
             m.revoked
               ? '<span class="muted">Revoked</span>'
-              : can("revoke") && m.team !== "admins"
+              : can("revoke") && !["admins", "owners"].includes(m.team)
                 ? actionButton("revoke:" + m.member, "Revoke", "border danger")
                 : '<span class="pill">Active</span>',
           ),
@@ -182,6 +231,7 @@ function page() {
         "Audit log",
         "Workspace decisions and account activity, newest first.",
       ) +
+      filter("Search events, people or revisions") +
       '<div class="card">' +
       [...data.audit]
         .reverse()
@@ -196,6 +246,11 @@ function page() {
         )
         .join("") +
       "</div>"
+    );
+  if (!p)
+    return (
+      heading("Projects", "No projects yet.") +
+      (can("edit") ? actionButton("create", "Create project", "primary") : "")
     );
   let controls = "";
   if (can("edit")) controls += actionButton("editProject", "Edit preview");
@@ -218,17 +273,29 @@ function page() {
         " approval" +
         (p.required === 1 ? "s" : ""),
     );
-  return (
-    heading("Projects", "Configuration and approval status") +
-    `<div class="card">${row("Demo · Development", "Revision " + p.revision + " · " + cap(p.author), '<span class="pill">' + cap(p.status) + "</span>")}${row("Approvals", p.approvals.join(", ") || "No votes yet", p.approvals.length + " of " + p.required)}
- ${
-   p.fields
-     ? Object.entries(p.fields)
-         .map(([k, v]) => row(k, v, ""))
-         .join("") + row("Resolved message", p.message, "")
-     : ""
- }</div><br><div class="row wrap">${controls}</div>`
-  );
+  const environment =
+    p.environment === "dev" ? "Development" : cap(p.environment);
+  const approvals = p.approvals.length;
+  return `<div class="between project-heading">
+   <div class="row"><span class="mark orbit">${icon("folder")}</span><div><h1>Projects</h1><p class="muted">${esc(p.title || "Demo")} · ${esc(environment)}</p></div></div>
+   <div class="row wrap">${controls}</div></div>
+   <h2 class="eyebrow">Revision overview</h2>
+   <div class="card">
+   ${row("Revision " + p.revision, "Created by " + cap(p.author), `<span class="pill" data-status="${esc(p.status)}">${esc(cap(p.status))}</span>`)}
+   ${row("Approvals", p.approvals.map(cap).join(", ") || "No votes yet", `<span class="row progress"><progress aria-label="Required approvals" max="${p.required}" value="${approvals}"></progress>${approvals} of ${p.required}</span>`)}
+   </div>
+   ${
+     p.fields
+       ? `<h2 class="eyebrow">Preview configuration</h2>
+   <div class="card variables">${Object.entries(p.fields)
+     .map(
+       ([k, v]) =>
+         `<div class="data"><code>${esc(k)}</code><span>${esc(v)}</span></div>`,
+     )
+     .join("")}</div>
+   <h2 class="eyebrow">Resolved message</h2><pre class="card output">${esc(p.message)}</pre>`
+       : ""
+   }`;
 }
 function openForm(enroll, purpose = "enroll", target = "") {
   const title = {
@@ -247,7 +314,7 @@ function openForm(enroll, purpose = "enroll", target = "") {
       "Verify with a registered key. The previous recovery code will stop working.",
   }[purpose];
   modal.innerHTML = `<form autocomplete="off" id="${enroll ? "enroll" : "projectForm"}"><div class="between"><h2>${enroll ? title : "Edit preview"}</h2><button type="button" class="icon" data-a="close" aria-label="Close">${icon("close")}</button></div>
-  ${enroll ? `<p>${instructions} All sessions will end. Save your new recovery code.</p>` + input("password", "Confirm password", "", 128, "password") : ["LABEL", "SUFFIX"].map((k) => input(k, k, data.project.fields[k], 100)).join("")}
+  ${enroll ? `<p>${instructions} All sessions will end. Save your new recovery code.</p>` + input("password", "Confirm password", "", 128, "password") : `<p class="muted">${esc(data.project.title || "Demo")} · Revision ${data.project.revision}</p>` + ["LABEL", "SUFFIX"].map((k) => input(k, k, data.project.fields[k], 100)).join("")}
   <p class="error" role="alert"></p><button class="primary">${enroll ? "Continue" : "Save changes"}</button></form>`;
   modal.dataset.purpose = purpose;
   modal.dataset.target = target;
@@ -312,10 +379,18 @@ async function keyFlow(purpose, fields) {
     });
   }
   if (!result.recovery) return change("state");
+  const accountName = data?.name || fields.name;
   signedOut();
   root.innerHTML = `<div class="login"><div class="loginbox">${brand}<h1>Save your recovery code</h1><p class="muted">This view closes in two minutes. Keep this single-use code offline, separate from your password. Use it with your password to replace a lost key, or with your key to reset a password. It cannot unlock Vaultwarden.</p><code id="recovery"></code><button class="primary" data-a="done">I saved my code</button></div></div>`;
   const display = $("#recovery");
   display.textContent = result.recovery;
+  if (window.studio) {
+    const kit = document.createElement("button");
+    kit.className = "border kit-button";
+    kit.textContent = "Print emergency kit / Save PDF";
+    kit.onclick = () => emergencyKit(accountName, true);
+    display.after(kit);
+  }
   setTimeout(() => {
     if (display.isConnected) signedOut();
   }, 120000);
@@ -372,6 +447,9 @@ document.addEventListener("visibilitychange", () => {
       if (data) signedOut();
     });
 });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !modal.open) $("aside")?.classList.remove("open");
+});
 document.addEventListener("click", async (e) => {
   const button = e.target.closest("[data-a]");
   if (!button) {
@@ -380,6 +458,8 @@ document.addEventListener("click", async (e) => {
   }
   const [a, v] = button.dataset.a.split(":");
   try {
+    if (a === "kit" && window.studio && data)
+      return emergencyKit(data.name, data.keys.length > 0);
     if (a === "done") {
       signedOut();
       $("#method").value = "signin";
@@ -395,7 +475,7 @@ document.addEventListener("click", async (e) => {
         $("#personal")
       )
         return;
-      return openVault(a === "openVault" ? "login" : "register");
+      return await openVault(a === "openVault" ? "login" : "register");
     }
     if (a === "closeVault") return closeVault();
     if (a === "nav" && $("#personal")) return closeVault(v);
@@ -403,6 +483,8 @@ document.addEventListener("click", async (e) => {
     if (a === "close") return modal.close();
     if (["enroll", "add", "remove", "rotate"].includes(a))
       return openForm(true, a, v);
+    if (window.studio && ["invite", "create"].includes(a))
+      return window.studio.form(a);
     if (a === "editProject") return openForm(false);
     if (a === "nav") {
       view = v;

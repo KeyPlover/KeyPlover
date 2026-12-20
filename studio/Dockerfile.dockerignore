@@ -1,0 +1,9 @@
+**
+!lab
+!lab/*.py
+!web
+!web/**
+!examples
+!examples/project.json
+!studio
+!studio/**

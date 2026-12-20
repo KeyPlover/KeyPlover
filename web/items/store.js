@@ -100,7 +100,8 @@ const vault = (() => {
       method,
       headers,
       body,
-      credentials: "omit",
+      // Studio checks a host-only session cookie on the isolated vault origin.
+      credentials: "same-origin",
       redirect: "error",
       cache: "no-store",
       referrerPolicy: "no-referrer",

@@ -1,0 +1,29 @@
+{
+ admin off
+ auto_https off
+}
+http://{$WORKSPACE_HOST}:8080 {
+ reverse_proxy workspace:8000
+}
+http://{$VAULT_HOST}:8080 {
+ @gate path /gate /gate.js /redeem
+ handle @gate {
+  reverse_proxy workspace:8000
+ }
+ @blocked path /admin* /metrics* /icons*
+ handle @blocked {
+  respond 404
+ }
+ handle {
+  forward_auth workspace:8000 {
+   uri /check
+   header_up -*
+   header_up Host {$VAULT_HOST}
+   header_up Cookie {http.request.header.Cookie}
+  }
+  reverse_proxy vault:8080 {
+   header_up -Cookie
+   header_up X-Forwarded-Proto https
+  }
+ }
+}

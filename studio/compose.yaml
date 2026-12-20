@@ -1,0 +1,62 @@
+x-base: &base
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging: {driver: "none"}
+  mem_limit: 384m
+  pids_limit: 128
+  tmpfs: ["/tmp:mode=1777,nosuid,nodev"]
+x-app: &app
+  <<: *base
+  image: local/keyplover-studio:0.2.0-alpha.1
+  cap_drop: [ALL]
+  read_only: true
+services:
+  workspace:
+    <<: *app
+    environment: &hosts
+      WORKSPACE_HOST: ${WORKSPACE_HOST:?}
+      VAULT_HOST: ${VAULT_HOST:?}
+    networks: [private]
+    volumes: ["./state/workspace:/data", "./state/channel:/channels/factor:ro"]
+    depends_on: [factor]
+  factor:
+    <<: *app
+    command: ["python","-m","studio.factors"]
+    network_mode: none
+    volumes: ["./state/factor:/data", "./state/channel:/channel"]
+  vault:
+    <<: *base
+    image: vaultwarden/server@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f
+    environment:
+      DOMAIN: https://${VAULT_HOST}
+      ALLOWED_IFRAME_ANCESTORS: https://${WORKSPACE_HOST}
+      SIGNUPS_ALLOWED: "true"
+      INVITATIONS_ALLOWED: "false"
+      ROCKET_PORT: "8080"
+      DISABLE_ICON_DOWNLOAD: "true"
+      PUSH_ENABLED: "false"
+    networks: [private]
+    volumes: ["./state/vault:/data","./web/items:/web-vault/kp:ro","./web/style.css:/web-vault/base.css:ro"]
+  edge:
+    <<: *base
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment: *hosts
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    tmpfs: ["/config:mode=0700,uid=10001", "/data:mode=0700,uid=10001"]
+    volumes: ["./studio/Caddyfile:/etc/caddy/Caddyfile:ro"]
+    depends_on: [workspace,vault]
+    networks:
+      private: {}
+      proxy:
+        aliases: [keyplover-edge]
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?Set the existing reverse proxy network}
+  private:
+    internal: true
+    ipam:
+      config:
+        - subnet: ${PRIVATE_SUBNET:?Set an unused private subnet in CIDR notation}

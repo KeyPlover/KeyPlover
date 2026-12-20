@@ -1,4 +1,6 @@
 "use strict";
+if (window.self !== window.top)
+  document.documentElement.classList.add("embedded");
 const mark = (i, big = false) =>
   `<span class="mark ${symbol(i)} ${big ? "big" : ""}">${icon(symbol(i))}</span>`;
 function list() {
@@ -16,11 +18,23 @@ function list() {
   const current = items.find((i) => i.id === selected) || items[0];
   selected = current?.id;
   $(".listtop h1").textContent = title();
+  let group;
+  function heading(i) {
+    const next = ordered
+      ? Array.from(i.title)[0]?.toUpperCase()
+      : new Date(i.updated).toLocaleDateString("en-US", {
+          month: "long",
+          year: "numeric",
+        });
+    if (next === group) return "";
+    group = next;
+    return `<h2 class="group">${esc(next)}</h2>`;
+  }
   $(".listbody").innerHTML =
     items
       .map(
         (i) =>
-          `<button class="item ${i.id === selected ? "selected" : ""}" data-a="item:${esc(i.id)}">${mark(i)}<span><strong>${esc(i.title)}</strong><small>${esc(i.username || i.site || "Login")}</small></span>${i.favorite ? `<span class="gold">${icon("star", 15)}</span>` : ""}</button>`,
+          `${heading(i)}<button aria-pressed="${i.id === selected}" class="item ${i.id === selected ? "selected" : ""}" data-a="item:${esc(i.id)}">${mark(i)}<span><strong>${esc(i.title)}</strong><small>${esc(i.username || i.site || "Login")}</small></span>${i.favorite ? `<span class="gold">${icon("star", 15)}</span>` : ""}</button>`,
       )
       .join("") ||
     '<p class="empty">No matching items. Use New item to add a login.</p>';
@@ -33,13 +47,14 @@ function list() {
 function detail(i) {
   const field = (title, value, action) =>
     `<div class="data between"><div><small>${title}</small><div class="value">${esc(value || "—")}</div></div>${value ? btn("copy:" + action, "copy", "Copy " + title.toLowerCase()) : ""}</div>`;
-  return `<div class="content"><div class="summary between"><div class="row">${mark(i, true)}<div><h1>${esc(i.title)}</h1><p class="muted">Login · Personal</p></div></div>
+  return `<div class="detailbar between"><div class="row">${icon("vault", 16)} Personal <span> / </span> ${icon("key", 16)} Login</div>
  <div class="actions">${btn("favorite", "star", i.favorite ? "Remove favorite" : "Add favorite", i.favorite ? "icon gold" : "icon")}<button data-a="editItem" class="border">${icon("edit", 16)} Edit</button></div></div>
+ <div class="content"><div class="summary row">${mark(i, true)}<h1>${esc(i.title)}</h1></div>
  <div class="card">${field("Username", i.username, "username")}
  <div class="data between"><div><small>Password</small><div class="value password">••••••••••••</div></div><div class="actions">${btn("reveal", "eye", "Reveal password")}${btn("copy:password", "copy", "Copy password")}</div></div>
- ${field("Website", i.site, "site")}</div>
- <p class="eyebrow">Notes</p><div class="card note">${esc(i.notes || "No notes yet")}</div>
- ${i.tag ? `<p class="eyebrow">Tags</p><span class="pill">${icon("tag", 13)}${esc(i.tag)}</span>` : ""}
+ </div>${i.site ? field("Website", i.site, "site") : ""}
+ ${i.notes ? `<div class="data"><small>Notes</small><div class="note">${esc(i.notes)}</div></div>` : ""}
+ ${i.tag ? `<div class="data"><small>Tag</small><span class="pill">${icon("tag", 13)}${esc(i.tag)}</span></div>` : ""}
  <div class="foot row">${icon("history", 15)} Updated ${time(Date.parse(i.updated) / 1000)}</div></div>`;
 }
 let items = [],
@@ -99,26 +114,37 @@ function title() {
     ? "All items"
     : view === "star"
       ? "Favorites"
-      : view.slice(4);
+      : view === "untagged"
+        ? "Untagged"
+        : view.slice(4);
 }
 function itemsInView() {
   return items.filter(
     (i) =>
       view === "vault" ||
-      (view === "star" ? i.favorite : i.tag === view.slice(4)),
+      (view === "star"
+        ? i.favorite
+        : view === "untagged"
+          ? !i.tag
+          : i.tag === view.slice(4)),
   );
 }
 function shell() {
   const nav = (v, k, t, n) =>
     `<button data-a="nav" data-view="${esc(v)}" class="${view === v ? "active" : ""} ${k === "tag" ? "navtag" : ""}">${icon(k)}<span class="navtext">${esc(t)}</span><span class="count">${n}</span></button>`;
   const tags = [...new Set(items.map((i) => i.tag).filter(Boolean))].sort();
-  root.innerHTML = `<div class="shell"><aside><div class="between">${vault.preview ? brand : '<div class="brand">' + icon("vault", 24) + "My vault</div>"}${btn("menu", "close", "Close menu", "mobile icon")}</div>
- <div class="sidebar-nav"><p class="navlabel">Personal vault</p>${nav("vault", "vault", "All items", items.length)}${nav("star", "star", "Favorites", items.filter((i) => i.favorite).length)}
- ${tags.length ? '<p class="navlabel">Tags</p>' : ""}${tags.map((t) => nav("tag:" + t, "tag", t, items.filter((i) => i.tag === t).length)).join("")}</div>
- ${vault.preview ? '<div class="previewLabel"><b>Local preview</b>Synthetic items only. Reload to reset your changes.</div>' : ""}
- <div class="profile"><span class="avatar">${esc(account[0].toUpperCase())}</span><div><strong>${esc(account.split("@")[0])}</strong><small>Personal</small></div>${btn("lock", "lock", "Lock vault")}</div></aside>
- <section class="workspace"><header>${btn("menu", "menu", "Menu", "mobile icon")}<div class="search">${icon("search")}<input type="search" aria-label="Search vault" placeholder="Search vault" value="${esc(query)}"><kbd>/</kbd></div><div class="actions">${btn("sync", "refresh", "Refresh items")}<button class="primary" data-a="new" aria-label="New item">${icon("plus")}<span class="newlabel">New item</span></button></div></header>
- <div class="split"><section class="list"><div class="listtop between"><h1></h1><button data-a="sort" class="muted">${icon("sort", 16)}${ordered ? "A–Z" : "Recent"}</button></div><div class="listbody"></div><div class="item-status">${vault.preview ? "Synthetic preview · In this tab only" : "Encrypted in this browser"}</div></section><section class="detail"></section></div></section></div>`;
+  const untagged = items.filter((i) => !i.tag).length;
+  root.innerHTML = `<div class="shell">
+  <header>${vault.preview ? brand : ""}${btn("menu", "menu", "Vault navigation", "mobile icon")}
+  <div class="search">${icon("search")}<input type="search" aria-label="Search vault" placeholder="Search personal vault" value="${esc(query)}"><kbd>/</kbd></div>
+  <div class="actions">${btn("sync", "refresh", "Refresh items")}<button class="primary" data-a="new" aria-label="New item">${icon("plus")}<span class="newlabel">New item</span></button></div></header>
+  <aside><div class="profile"><span class="avatar">${esc(account[0].toUpperCase())}</span><div><strong>Personal vault</strong><small>${esc(account)}</small></div>${btn("menu", "close", "Close menu", "mobile icon")}</div>
+  <div class="sidebar-nav">${nav("vault", "vault", "All items", items.length)}${nav("star", "star", "Favorites", items.filter((i) => i.favorite).length)}
+  <p class="navlabel">Tags</p>${tags.map((t) => nav("tag:" + t, "tag", t, items.filter((i) => i.tag === t).length)).join("")}
+  ${untagged || view === "untagged" ? nav("untagged", "tag", "Untagged", untagged) : ""}</div>
+  ${vault.preview ? '<div class="previewLabel"><b>Local preview</b>Synthetic items only. Reload to reset your changes.</div>' : ""}
+  <button data-a="lock">${icon("lock")}Lock vault</button></aside>
+  <section class="workspace"><div class="split"><section class="list"><div class="listtop between"><h1></h1><button data-a="sort" class="muted" title="Change sort order">${icon("sort", 16)}${ordered ? "A–Z" : "Recent"}</button></div><div class="listbody"></div><div class="item-status">${icon("shield", 15)}${vault.preview ? "Preview in this tab" : "Encrypted in this browser"}</div></section><section class="detail"></section></div></section></div>`;
   list();
 }
 function resetTimer() {
@@ -358,6 +384,7 @@ document.addEventListener("keydown", (e) => {
     $(".search input").focus();
   }
   if (e.key === "Escape") {
+    $("aside")?.classList.remove("open");
     conceal();
     $(".split").classList.remove("viewing");
   }

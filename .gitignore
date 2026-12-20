@@ -13,3 +13,6 @@ private/
 *.img
 
 *.kp-id
+
+# Local first-run container data
+/state/

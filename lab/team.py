@@ -82,8 +82,12 @@ def events(db, number):
     ).fetchall()
 
 
+def editor(db, actor):
+    return active(db, actor, "editors") or active(db, actor, "owners")
+
+
 def edit(db, base, actor, proposal):
-    require(active(db, actor, "editors"), "editor required")
+    require(editor(db, actor), "editor required")
     head, env, current, _ = revision(db)
     _, _, original, _ = revision(db, base)
     validate(proposal)
@@ -132,7 +136,7 @@ def decision(db, number):
                 reviewed.add(actor)
             elif action == "approve" and actor in reviewed:
                 votes.add(actor)
-    if not active(db, author, "editors"):
+    if not editor(db, author):
         state = "author inactive"
     elif rejected:
         state = "changes requested"

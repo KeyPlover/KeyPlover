@@ -8,7 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import security_keys
-from .access import DEFAULTS, TEAMS, active, log, manage
+from .access import DEFAULTS, TEAMS, active, log, manage, member_team
 from .channel import call
 from .common import Failure, require
 from .profiles import resolve
@@ -20,6 +20,16 @@ IDLE = 300
 LIFETIME = 1800
 
 
+def factor_user(db, name):
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='bindings'"
+    ).fetchone():
+        return db.execute(
+            "SELECT factor FROM bindings WHERE name=?", (name,)
+        ).fetchone()[0]
+    return name
+
+
 def verify(user, code):
     try:
         return call("factor", user=user, code=code).get("ok") is True
@@ -29,6 +39,16 @@ def verify(user, code):
 
 def derive(password, salt):
     return hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+def schema(db):
+    db.execute(
+        "CREATE TABLE login(name TEXT PRIMARY KEY,salt BLOB,password BLOB,failures INTEGER,until INTEGER)"
+    )
+    db.execute(
+        "CREATE TABLE sessions(id TEXT PRIMARY KEY,verifier BLOB UNIQUE,name TEXT,started INTEGER,seen INTEGER,key_slot TEXT)"
+    )
+    security_keys.setup(db)
 
 
 def initialize(folder):
@@ -52,13 +72,7 @@ def initialize(folder):
     ids.rmdir()
     (folder / "passwords").mkdir(mode=0o700)
     with transaction(dbpath) as db:
-        db.execute(
-            "CREATE TABLE login(name TEXT PRIMARY KEY,salt BLOB,password BLOB,failures INTEGER,until INTEGER)"
-        )
-        db.execute(
-            "CREATE TABLE sessions(id TEXT PRIMARY KEY,verifier BLOB UNIQUE,name TEXT,started INTEGER,seen INTEGER,key_slot TEXT)"
-        )
-        security_keys.setup(db)
+        schema(db)
         for name in DEFAULTS:
             password = secrets.token_urlsafe(16)
             salt = secrets.token_bytes(16)
@@ -88,7 +102,11 @@ def check_password(db, body, now, purpose):
     salt, expected, fails, until = row or (bytes(16), bytes(32), 0, 0)
     require(now >= until, "Sign-in failed")
     correct = hmac.compare_digest(derive(password, salt), expected)
-    valid = row and (correct or purpose == "reset") and active(db, name, DEFAULTS[name])
+    valid = (
+        row
+        and (correct or purpose == "reset")
+        and active(db, name, member_team(db, name))
+    )
     recovery = purpose in ("recover", "reset")
     if recovery:
         count, blocked = db.execute(
@@ -98,7 +116,7 @@ def check_password(db, body, now, purpose):
     if valid:
         key = security_keys.enrolled(db, name)
         if purpose == "totp":
-            valid = not key and verify(name, code)
+            valid = not key and verify(factor_user(db, name), code)
         elif purpose in ("recover", "reset"):
             record = db.execute(
                 "SELECT verifier FROM recovery_codes WHERE name=?", (name,)
@@ -151,7 +169,8 @@ def rows(cursor):
 
 
 def state(db, who, team, sid):
-    head, env, spec, author = revision(db)
+    has_project = db.execute("SELECT 1 FROM revisions LIMIT 1").fetchone()
+    head, env, spec, author = revision(db) if has_project else (0, "dev", None, None)
     permissions = TEAMS[team]
     result = {
         "name": who,
@@ -171,9 +190,11 @@ def state(db, who, team, sid):
             "author": author,
             "environment": env,
             **decision(db, head),
-        },
+        }
+        if has_project
+        else None,
     }
-    if "checkout" in permissions:
+    if has_project and "checkout" in permissions:
         result["project"]["fields"] = spec["environments"][env]["preview"]
         result["project"]["message"] = resolve(spec, env, "preview")[0]["MESSAGE"]
     for action in ("members", "audit"):
@@ -194,7 +215,14 @@ def perform(db, action, body, who, team, sid):
         db.execute("DELETE FROM sessions WHERE name=? AND id!=?", (who, sid))
         return
     require(action in TEAMS[team], "Permission denied")
-    head, env, spec, _ = revision(db)
+    if action == "revoke":
+        head, env, spec = (
+            db.execute("SELECT max(id) FROM revisions").fetchone()[0],
+            "dev",
+            None,
+        )
+    else:
+        head, env, spec, _ = revision(db)
     if action in ("policy", "revoke"):
         args = SimpleNamespace(
             action=action, member=body.get("member"), required=body.get("required")
@@ -203,7 +231,7 @@ def perform(db, action, body, who, team, sid):
             (
                 action == "revoke"
                 and type(args.member) is str
-                and args.member in DEFAULTS
+                and member_team(db, args.member) is not None
             )
             or (
                 action == "policy"
@@ -284,7 +312,14 @@ def request(path, raw, action, body, origin=None):
                     if action == "policy"
                     else None
                 )
-                log(db, who, action, "allowed", revision(db)[0], subject)
+                log(
+                    db,
+                    who,
+                    action,
+                    "allowed",
+                    db.execute("SELECT max(id) FROM revisions").fetchone()[0],
+                    subject,
+                )
             if action == "end" and body["id"] == sid:
                 return {}, ""
             return {**state(db, who, team, sid), **(extra or {})}, None

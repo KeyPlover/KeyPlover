@@ -73,8 +73,7 @@ def enroll(db, name, team, directory):
     write_once(directory / (name + ".kp-id"), token)
 
 
-def bootstrap(db, env, directory):
-    directory.mkdir(mode=0o700)
+def schema(db, env):
     db.execute(
         "CREATE TABLE members(name TEXT PRIMARY KEY,team TEXT,verifier BLOB UNIQUE,expires INTEGER,revoked INTEGER)"
     )
@@ -87,16 +86,34 @@ def bootstrap(db, env, directory):
         db.execute(
             f"CREATE TRIGGER audit_no_{op} BEFORE {op} ON audit BEGIN SELECT RAISE(ABORT,'append only'); END"
         )
+
+
+def bootstrap(db, env, directory):
+    directory.mkdir(mode=0o700)
+    schema(db, env)
     for name, team in DEFAULTS.items():
         enroll(db, name, team, directory)
         log(db, "bootstrap", "enroll", "allowed", 1, name + "/" + team)
     log(db, "bootstrap", "policy", "allowed", 1, str(MINIMUM[env]))
 
 
+def account_name(value):
+    """Match mixed-case browser input to the existing ASCII account namespace."""
+    if not isinstance(value, str):
+        return value
+    name = value.strip()
+    return name.lower() if name.isascii() else name
+
+
+def member_team(db, name):
+    row = db.execute("SELECT team FROM members WHERE name=?", (name,)).fetchone()
+    return row[0] if row else None
+
+
 def active(db, name, team):
     return (
         db.execute(
-            "SELECT 1 FROM members WHERE name=? AND team=? AND revoked=0 AND expires>?",
+            "SELECT 1 FROM members WHERE name=? AND team=? AND revoked=0 AND (expires IS NULL OR expires>?)",
             (name, team, int(time.time())),
         ).fetchone()
         is not None
@@ -152,7 +169,7 @@ def manage(db, args, head, env, actor):
         enroll(db, args.member, args.team, args.directory)
     elif args.action == "revoke":
         row = db.execute(
-            "UPDATE members SET revoked=1 WHERE name=? AND revoked=0 AND team!='admins'",
+            "UPDATE members SET revoked=1 WHERE name=? AND revoked=0 AND team NOT IN ('admins','owners')",
             (args.member,),
         )
         require(row.rowcount == 1, "member unavailable")
