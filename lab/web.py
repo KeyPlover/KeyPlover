@@ -11,14 +11,13 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from contextlib import contextmanager
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .common import Failure, require
-from .sessions import DEFAULTS, ROOT, initialize, request, totp
+from .sessions import DEFAULTS, ROOT, initialize, request
 
 FILES = {
     "/": ("index.html", "text/html"),
@@ -216,7 +215,7 @@ def interactive():
             window()
             print("Synthetic users • " + ", ".join(DEFAULTS))
             print(
-                "Enter a name to show its test password or 'code NAME' for the current authenticator code. Use 'new' for another profile or 'quit' to tear down."
+                "Enter a name to show its test password. Use 'new' for another profile or 'quit' to tear down."
             )
             while True:
                 prompt = input("KeyPlover › ").strip()
@@ -226,16 +225,6 @@ def interactive():
                     window()
                 elif prompt in DEFAULTS:
                     print((folder / "passwords" / prompt).read_text())
-                elif prompt.startswith("code ") and prompt[5:] in DEFAULTS:
-                    seed = base64.b32decode(
-                        (folder / "authenticators" / prompt[5:]).read_bytes()
-                    )
-                    print(
-                        totp(seed, time.time()),
-                        "•",
-                        30 - int(time.time()) % 30,
-                        "seconds remaining",
-                    )
         except (EOFError, KeyboardInterrupt):
             pass
         finally:

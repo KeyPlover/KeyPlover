@@ -1,15 +1,14 @@
 """Ephemeral browser identities. Only the server holds the session database."""
 
-import base64
 import hashlib
 import hmac
 import secrets
-import struct
 import time
 from pathlib import Path
 from types import SimpleNamespace
 
 from .access import DEFAULTS, TEAMS, active, log, manage
+from .channel import call
 from .common import Failure, require
 from .profiles import resolve
 from .recovery import write_once
@@ -18,80 +17,21 @@ from .team import cli, decision, edit, revision, transaction, transition
 ROOT = Path(__file__).resolve().parents[1]
 IDLE = 300
 LIFETIME = 1800
-ITEMS = [
-    (
-        "Fieldwork",
-        "fieldwork.test",
-        "field",
-        "Design",
-        "Shared design library and brand references.",
-        1,
-    ),
-    (
-        "Northstar",
-        "northstar.test",
-        "star",
-        "Work",
-        "Workspace for the launch calendar and quarterly planning.",
-        1,
-    ),
-    (
-        "Orbit",
-        "orbit.test",
-        "orbit",
-        "Engineering",
-        "Issue tracking for the platform team.",
-        0,
-    ),
-    (
-        "Canopy",
-        "canopy.test",
-        "leaf",
-        "Personal",
-        "Reading list and saved articles.",
-        0,
-    ),
-    (
-        "Parallax",
-        "parallax.test",
-        "layers",
-        "Design",
-        "Prototypes and illustration files.",
-        1,
-    ),
-    (
-        "Sundial",
-        "sundial.test",
-        "sun",
-        "Work",
-        "Time tracking and team availability.",
-        0,
-    ),
-    (
-        "Relay",
-        "relay.test",
-        "relay",
-        "Engineering",
-        "Build notifications and release notes.",
-        0,
-    ),
-    (
-        "Tidal",
-        "tidal.test",
-        "wave",
-        "Personal",
-        "Weekly playlists and listening history.",
-        0,
-    ),
-]
+PERSONAL = {"unlock", "lock", "sync", "reveal", "favorite", "save", "rotate", "delete"}
 
 
-def totp(seed, now):
-    # RFC 6238, SHA-1, 30-second step, six digits. Only accept the current step.
-    mac = hmac.digest(seed, struct.pack(">Q", int(now) // 30), "sha1")
-    offset = mac[-1] & 15
-    value = int.from_bytes(mac[offset : offset + 4], "big") & 0x7FFFFFFF
-    return f"{value % 1000000:06d}"
+def verify(user, code):
+    try:
+        return call("factor", user=user, code=code).get("ok") is True
+    except (OSError, ValueError, KeyError):
+        return False
+
+
+def close_client(user, sid):
+    try:
+        call("personal", user=user, action="lock", sid=sid, body={})
+    except (OSError, ValueError, KeyError):
+        pass
 
 
 def derive(password, salt):
@@ -117,44 +57,22 @@ def initialize(folder):
     for path in ids.iterdir():
         path.unlink()
     ids.rmdir()
-    for part in ("passwords", "authenticators"):
-        (folder / part).mkdir(mode=0o700)
+    (folder / "passwords").mkdir(mode=0o700)
     with transaction(dbpath) as db:
         db.execute(
-            "CREATE TABLE login(name TEXT PRIMARY KEY,salt BLOB,password BLOB,seed BLOB,used INTEGER,failures INTEGER,until INTEGER)"
+            "CREATE TABLE login(name TEXT PRIMARY KEY,salt BLOB,password BLOB,failures INTEGER,until INTEGER)"
         )
         db.execute(
             "CREATE TABLE sessions(id TEXT PRIMARY KEY,verifier BLOB UNIQUE,name TEXT,started INTEGER,seen INTEGER)"
         )
-        db.execute(
-            "CREATE TABLE items(id INTEGER PRIMARY KEY AUTOINCREMENT,owner TEXT,title TEXT,username TEXT,site TEXT,icon TEXT,tag TEXT,notes TEXT,favorite INTEGER,password TEXT,updated INTEGER)"
-        )
         for name in DEFAULTS:
             password = secrets.token_urlsafe(16)
             salt = secrets.token_bytes(16)
-            seed = secrets.token_bytes(20)
             db.execute(
-                "INSERT INTO login VALUES(?,?,?,?, -1,0,0)",
-                (name, salt, derive(password, salt), seed),
+                "INSERT INTO login VALUES(?,?,?,0,0)",
+                (name, salt, derive(password, salt)),
             )
             write_once(folder / "passwords" / name, password.encode())
-            write_once(folder / "authenticators" / name, base64.b32encode(seed))
-            for title, site, icon, tag, notes, favorite in ITEMS:
-                db.execute(
-                    "INSERT INTO items(owner,title,username,site,icon,tag,notes,favorite,password,updated) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                    (
-                        name,
-                        title,
-                        name + "@keyplover.test",
-                        site,
-                        icon,
-                        tag,
-                        notes,
-                        favorite,
-                        secrets.token_urlsafe(20),
-                        int(time.time()),
-                    ),
-                )
     return dbpath
 
 
@@ -171,34 +89,20 @@ def login(db, body, now):
         "Sign-in failed",
     )
     row = db.execute(
-        "SELECT salt,password,seed,used,failures,until FROM login WHERE name=?", (name,)
+        "SELECT salt,password,failures,until FROM login WHERE name=?", (name,)
     ).fetchone()
-    salt, expected, seed, used, fails, until = row or (
-        bytes(16),
-        bytes(32),
-        bytes(20),
-        -1,
-        0,
-        0,
-    )
+    salt, expected, fails, until = row or (bytes(16), bytes(32), 0, 0)
     require(now >= until, "Sign-in failed")
     correct = hmac.compare_digest(derive(password, salt), expected)
-    second = hmac.compare_digest(totp(seed, now).encode(), code.encode())
     if not (
-        row
-        and correct
-        and second
-        and used < now // 30
-        and active(db, name, DEFAULTS[name])
+        row and correct and active(db, name, DEFAULTS[name]) and verify(name, code)
     ):
         db.execute(
             "UPDATE login SET failures=?,until=? WHERE name=?",
             ((fails + 1) % 5, now + 60 if fails == 4 else 0, name),
         )
         raise Failure("Sign-in failed")
-    db.execute(
-        "UPDATE login SET used=?,failures=0,until=0 WHERE name=?", (now // 30, name)
-    )
+    db.execute("UPDATE login SET failures=0,until=0 WHERE name=?", (name,))
     raw = secrets.token_urlsafe(32)
     db.execute(
         "INSERT INTO sessions VALUES(?,?,?,?,?)",
@@ -208,6 +112,11 @@ def login(db, body, now):
 
 
 def session(db, raw, now):
+    for old, user in db.execute(
+        "SELECT id,name FROM sessions WHERE seen<=? OR started<=?",
+        (now - IDLE, now - LIFETIME),
+    ):
+        close_client(user, old)
     db.execute(
         "DELETE FROM sessions WHERE seen<=? OR started<=?", (now - IDLE, now - LIFETIME)
     )
@@ -238,12 +147,6 @@ def state(db, who, team, sid):
                 (who,),
             )
         ),
-        "items": rows(
-            db.execute(
-                "SELECT id,title,username,site,icon,tag,notes,favorite,updated FROM items WHERE owner=? ORDER BY id",
-                (who,),
-            )
-        ),
         "project": {
             "revision": head,
             "author": author,
@@ -267,56 +170,14 @@ def perform(db, action, body, who, team, sid):
             "DELETE FROM sessions WHERE name=? AND id=?", (who, body.get("id"))
         )
         require(cursor.rowcount == 1, "Session unavailable")
+        close_client(who, body["id"])
         return
     if action == "others":
+        for (other,) in db.execute(
+            "SELECT id FROM sessions WHERE name=? AND id!=?", (who, sid)
+        ):
+            close_client(who, other)
         db.execute("DELETE FROM sessions WHERE name=? AND id!=?", (who, sid))
-        return
-    if action in ("favorite", "reveal", "save", "rotate", "delete"):
-        key = body.get("id")
-        if key is not None or action != "save":
-            require(type(key) is int, "Item unavailable")
-            item = db.execute(
-                "SELECT password FROM items WHERE owner=? AND id=?", (who, key)
-            ).fetchone()
-            require(item, "Item unavailable")
-        if action == "reveal":
-            return {"password": item[0]}
-        if action == "delete":
-            db.execute("DELETE FROM items WHERE owner=? AND id=?", (who, key))
-            return
-        if action == "rotate":
-            db.execute(
-                "UPDATE items SET password=?,updated=? WHERE owner=? AND id=?",
-                (secrets.token_urlsafe(20), int(time.time()), who, key),
-            )
-            return
-        if action == "favorite":
-            db.execute(
-                "UPDATE items SET favorite=1-favorite WHERE owner=? AND id=?",
-                (who, key),
-            )
-        else:
-            fields = [
-                body.get(k) for k in ("title", "username", "site", "tag", "notes")
-            ]
-            require(
-                all(
-                    type(v) is str and len(v) <= limit and "\x00" not in v
-                    for v, limit in zip(fields, [60, 100, 100, 24, 500], strict=True)
-                )
-                and fields[0].strip(),
-                "Check item fields",
-            )
-            if key is None:
-                key = db.execute(
-                    "INSERT INTO items(owner,icon,favorite,password) VALUES(?,'key',0,?)",
-                    (who, secrets.token_urlsafe(20)),
-                ).lastrowid
-            db.execute(
-                "UPDATE items SET title=?,username=?,site=?,tag=?,notes=?,updated=? WHERE owner=? AND id=?",
-                (*fields, int(time.time()), who, key),
-            )
-            return {"selected": key}
         return
     require(action in TEAMS[team], "Permission denied")
     head, env, spec, _ = revision(db)
@@ -339,6 +200,10 @@ def perform(db, action, body, who, team, sid):
         )
         manage(db, args, head, env, who)
         if action == "revoke":
+            for (other,) in db.execute(
+                "SELECT id FROM sessions WHERE name=?", (args.member,)
+            ):
+                close_client(args.member, other)
             db.execute("DELETE FROM sessions WHERE name=?", (args.member,))
         return
     require(body.get("revision") == head, "Revision changed. Refresh and retry.")
@@ -356,11 +221,7 @@ ACTIONS = {
     "logout",
     "others",
     "end",
-    "reveal",
-    "favorite",
-    "delete",
-    "rotate",
-    "save",
+    *PERSONAL,
     "review",
     "submit",
     "approve",
@@ -374,12 +235,18 @@ ACTIONS = {
 
 def request(path, raw, action, body):
     require(action in ACTIONS and type(body) is dict, "Invalid request")
+    if action in PERSONAL:
+        return personal_request(path, raw, action, body), None
     who = "unknown"
     with transaction(path) as db:
         now = int(time.time())
         try:
             if action == "login":
                 raw_new, who = login(db, body, now)
+                for old, user in db.execute(
+                    "SELECT id,name FROM sessions WHERE verifier=?", (fingerprint(raw),)
+                ):
+                    close_client(user, old)
                 db.execute("DELETE FROM sessions WHERE verifier=?", (fingerprint(raw),))
                 log(db, who, action, "allowed")
                 return {}, raw_new
@@ -393,6 +260,7 @@ def request(path, raw, action, body):
             if action == "check":
                 return {}, None
             if action == "logout":
+                close_client(who, sid)
                 db.execute("DELETE FROM sessions WHERE id=?", (sid,))
                 log(db, who, action, "allowed")
                 return {}, ""
@@ -411,8 +279,6 @@ def request(path, raw, action, body):
                 log(db, who, action, "allowed", revision(db)[0], subject)
             if action == "end" and body["id"] == sid:
                 return {}, ""
-            if action == "reveal":
-                return extra, None
             return {**state(db, who, team, sid), **(extra or {})}, None
         except Failure:
             if who != "unknown":
@@ -420,3 +286,35 @@ def request(path, raw, action, body):
             log(db, who, action, "denied")
             db.commit()
             raise
+
+
+def personal_request(path, raw, action, body):
+    # Never hold a SQLite write lock across registration or synchronization.
+    with transaction(path) as db:
+        sid, who, _ = session(db, raw, int(time.time()))
+        require(body.get("session") == sid, "Session ended")
+        db.execute("UPDATE sessions SET seen=? WHERE id=?", (int(time.time()), sid))
+    try:
+        result = call(
+            "personal",
+            user=who,
+            sid=sid,
+            action=action,
+            body={k: v for k, v in body.items() if k != "session"},
+        )
+    except (OSError, ValueError, KeyError):
+        result = {"ok": False, "locked": True}
+    with transaction(path) as db:
+        try:
+            require(
+                session(db, raw, int(time.time()))[:2] == (sid, who), "Session ended"
+            )
+        except Failure:
+            close_client(who, sid)
+            raise
+        log(db, who, "vault-" + action, "allowed" if result.get("ok") else "denied")
+    require(
+        result.get("ok"),
+        "Vault locked" if result.get("locked") else "Vault request failed",
+    )
+    return result

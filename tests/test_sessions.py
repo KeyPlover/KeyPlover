@@ -1,15 +1,17 @@
 """Access checks use generated credentials in disposable SQLite workspaces."""
 
-import base64
 import contextlib
 import io
+import secrets
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from lab.channel import USERS
 from lab.common import Failure
-from lab.sessions import IDLE, LIFETIME, initialize, request, totp
+from lab.factor import Custodian, totp
+from lab.sessions import IDLE, LIFETIME, initialize, request
 from lab.team import transaction
 
 
@@ -26,7 +28,22 @@ class Sessions(unittest.TestCase):
         with transaction(self.db) as db:
             db.execute("DELETE FROM sessions")
             db.execute("UPDATE members SET revoked=0,expires=2000000000")
-            db.execute("UPDATE login SET used=-1,failures=0,until=0")
+            db.execute("UPDATE login SET failures=0,until=0")
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.seeds = Path(tmp.name)
+        for name in USERS:
+            (self.seeds / name).write_bytes(secrets.token_bytes(20))
+        self.factor = Custodian(self.seeds)
+
+        def call(service, **kwargs):
+            if service == "factor":
+                return self.factor.verify(**kwargs)
+            if kwargs["action"] == "lock":
+                return {"ok": True}
+            return {"ok": False, "locked": True}
+
+        self.channel = patch("lab.sessions.call", side_effect=call).start()
         self.clock = patch("lab.sessions.time.time", return_value=1500000000).start()
         self.addCleanup(patch.stopall)
 
@@ -35,7 +52,7 @@ class Sessions(unittest.TestCase):
             "name": name,
             "password": (self.folder / "passwords" / name).read_text(),
             "code": totp(
-                base64.b32decode((self.folder / "authenticators" / name).read_bytes()),
+                (self.seeds / name).read_bytes(),
                 self.clock.return_value,
             ),
         }
@@ -45,8 +62,8 @@ class Sessions(unittest.TestCase):
         info = request(self.db, raw, "state", {})[0]
         return raw, info
 
-    def send(self, user, action, **kw):
-        raw, info = user
+    def send(self, browser, action, **kw):
+        raw, info = browser
         return request(self.db, raw, action, {"session": info["sid"], **kw})[0]
 
     def test_authenticator_standard_vector(self):
@@ -78,14 +95,13 @@ class Sessions(unittest.TestCase):
 
     def test_isolated_rows_and_roles(self):
         a, b = self.signin(), self.signin("admin")
-        key = a[1]["items"][0]["id"]
-        self.assertNotIn("password", a[1]["items"][0])
+        self.assertNotIn("items", a[1])
         self.assertNotIn("audit", a[1])
         self.assertNotIn("fields", b[1]["project"])
-        self.assertTrue(self.send(a, "reveal", id=key)["password"])
-        for action in ("reveal", "favorite", "save", "delete", "rotate"):
-            with self.assertRaises(Failure):
-                self.send(b, action, id=key)
+        with self.assertRaises(Failure):
+            self.send(b, "reveal", id="sample", user="alice")
+        self.assertEqual(self.channel.call_args.kwargs["user"], "admin")
+        self.assertEqual(self.channel.call_args.kwargs["sid"], b[1]["sid"])
         with self.assertRaises(Failure):
             self.send(a, "revoke", member="admin")
         with self.assertRaises(Failure):
@@ -139,3 +155,36 @@ class Sessions(unittest.TestCase):
         self.clock.return_value += 60
         with self.assertRaises(Failure):
             self.send(a, "state")
+
+    def test_workspace_has_no_vault_or_seed(self):
+        with transaction(self.db) as db:
+            self.assertFalse(
+                db.execute("SELECT 1 FROM sqlite_master WHERE name='items'").fetchone()
+            )
+            self.assertNotIn(
+                "seed", [v[1] for v in db.execute("PRAGMA table_info(login)")]
+            )
+        self.assertFalse((self.folder / "authenticators").exists())
+        self.assertNotIn((self.seeds / "alice").read_bytes(), self.db.read_bytes())
+
+    def test_missing_custodian_fails_closed(self):
+        self.channel.side_effect = ConnectionRefusedError()
+        with self.assertRaises(Failure):
+            self.signin()
+
+    def test_expired_or_replayed_code(self):
+        code = self.credentials("alice")["code"]
+        self.assertTrue(self.factor.verify("alice", code)["ok"])
+        self.assertFalse(self.factor.verify("alice", code)["ok"])
+        self.assertFalse(self.factor.verify("unknown", code)["ok"])
+
+    def test_separate_vault_lock_and_session(self):
+        a = self.signin()
+        with self.assertRaises(Failure):
+            self.send(a, "reveal", id="sample")
+        self.send(a, "check")
+        self.send(a, "logout")
+        self.channel.reset_mock()
+        with self.assertRaises(Failure):
+            self.send(a, "unlock", grant="fake")
+        self.channel.assert_not_called()

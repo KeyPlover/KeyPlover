@@ -8,7 +8,7 @@
 
 ![KeyPlover desktop lab showing a synthetic personal login with the password hidden](docs/vault.png)
 
-From this checkout, run `./kplo ui` in a private Linux desktop terminal. The [web walkthrough](WEB.md) covers sign-in, independent browser profiles, approvals and session revocation. This disposable UI has its own synthetic items and shares the project's review logic. It does not read or modify Vaultwarden or OpenBao.
+Follow the [web walkthrough](WEB.md) to prepare the pinned Bitwarden CLI and run `./kplo ui`. The personal vault uses stock Vaultwarden, an isolated Bitwarden client and a separate unlock grant. Workspace MFA runs in its own verification service. You can review changes with the personal vault locked. No machine secret backend is attached to the UI.
 
 ## Try it
 

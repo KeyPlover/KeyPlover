@@ -14,8 +14,10 @@ The [research repository](https://github.com/KeyPlover/research) records the pro
 |Next · recovery resilience|Test interrupted exports and independent physical infrastructure with externally retained recovery records and audit evidence.|
 |Authenticated team workflow|Verified generated workspace credentials, five permission sets, distinct reviewer thresholds, withdrawal, access revocation and recorded admission decisions. [Walkthrough](CONFIGURATION.md#synthetic-accounts-and-teams)|
 |Web sessions and MFA|Verified [private Chromium sessions](WEB.md), password and TOTP checks, replay rejection, timeouts, user-scoped items and session termination. Browser profiles share one trusted lab operator.|
-|Web interface|Verified search, favorites, generated logins, configuration review, team revocation and audit views in isolated Chromium. The personal item store is a temporary fixture.|
-|Next · identity boundaries|Separate authenticator custody across users and retain audit evidence outside the workspace owner's control. Evaluate a client-side vault integration against the existing locked-vault isolation checks.|
+|Web interface|Verified search, favorites, generated logins, configuration review, team revocation and audit views in isolated Chromium. Personal items now use a disposable stock Vaultwarden service.|
+|Encrypted personal integration|Verified CLI writes and sync, protected backup fields, lock and fresh stock web-client readback. A separate grant gates personal access. [Run the lab](WEB.md)|
+|MFA custody|Isolated verification and seed storage from the workspace. Tested replay rejection and loss of the offline custodian. Docker administration is trusted.|
+|Next · trust boundaries|Evaluate independent device custody, client-only decryption and external audit retention. Exercise simultaneous personal edits without silent overwrites.|
 |Hardening|Exercise additional platforms and service upgrades. Review incident procedures and obtain an independent security assessment before considering real data.|
 
 No production deployment or migration is scheduled.

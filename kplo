@@ -418,11 +418,14 @@ def exercise_phase(web, environment, recovering, bundle, owner, spec):
 
 
 def main():
-    if sys.argv[1:] == ["ui"]:
-        from lab.web import launch
+    if sys.argv[1:] in (["ui"], ["ui-test"]):
+        from lab.isolated import run
 
-        os.chdir(LAB.parent)
-        return launch()
+        return run(VW, PYTHON, BROWSER, sys.argv[1] == "ui-test")
+    if sys.argv[1:2] in (["factor"], ["personal"]):
+        from lab.isolated import console
+
+        return console(sys.argv[1:])
     if sys.argv[1:2] == ["team"]:
         from lab.team import cli
 

@@ -77,10 +77,29 @@ async function api(action, body = {}) {
     signedOut();
     throw Error("Sign in to continue");
   }
+  if (value.error === "Vault locked" && data) {
+    forgetVault();
+    shell();
+  }
   if (!response.ok) throw Error(value.error || "Request unavailable");
   return value;
 }
+let unlocked = false,
+  vaultTimer,
+  vaultEpoch = 0;
+function forgetVault() {
+  vaultEpoch++;
+  clearTimeout(vaultTimer);
+  unlocked = false;
+  selected = null;
+  viewing = false;
+  query = "";
+  modal.close();
+  modal.innerHTML = "";
+  if (data) data.items = [];
+}
 function signedOut() {
+  forgetVault();
   epoch++;
   data = null;
   query = "";
@@ -91,10 +110,10 @@ function signedOut() {
   modal.close();
   modal.innerHTML = "";
   $("#toast").textContent = "";
-  root.innerHTML = `<div class="login"><form id="login" class="loginbox" autocomplete="off">${brand}<h1>Unlock your vault</h1><p class="muted">Enter your lab account, generated password and current six-digit code from the terminal.</p>
+  root.innerHTML = `<div class="login"><form id="login" class="loginbox" autocomplete="off">${brand}<h1>Sign in to KeyPlover</h1><p class="muted">Enter your lab account, generated password and code from the separate MFA custodian.</p>
  ${input("name", "Account", "", 24)}${input("password", "Password", "", 128, "password")}
  <label class="fieldlabel" for="code">Authenticator code</label><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required autocomplete="off">
- <p class="error" role="alert"></p><button class="primary">${icon("lock")} Unlock</button><div class="foot row">${icon("shield", 15)} Isolated lab · Synthetic data only</div></form></div>`;
+ <p class="error" role="alert"></p><button class="primary">${icon("lock")} Sign in</button><div class="foot row">${icon("shield", 15)} Isolated lab · Synthetic data only</div></form></div>`;
 }
 function input(name, label, value, max, type = "text") {
   return `<label class="fieldlabel" for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" maxlength="${max}" value="${esc(value)}" ${["title", "name", "password"].includes(name) ? "required" : ""}>`;
@@ -103,14 +122,15 @@ const nav = (key, label, count = "") =>
   `<button data-a="nav:${key}" class="${view === key ? "active" : ""}">${icon(key)}${label}<span class="count">${count}</span></button>`;
 function shell() {
   if (!data) return;
-  const vault = ["vault", "star"].includes(view);
+  const personal = ["vault", "star"].includes(view),
+    vault = personal && unlocked;
   root.innerHTML = `<div class="shell"><aside><div class="between">${brand}${btn("menu", "close", "Close menu", "mobile icon")}</div>
- <div><p class="navlabel">Personal</p>${nav("vault", "All items", data.items.length)}${nav("star", "Favorites", data.items.filter((i) => i.favorite).length)}
+ <div><p class="navlabel">Personal</p>${nav("vault", unlocked ? "All items" : "Personal vault", unlocked ? data.items.length : "")}${unlocked ? nav("star", "Favorites", data.items.filter((i) => i.favorite).length) + nav("lock", "Lock personal vault") : ""}
  <p class="navlabel">Workspace</p>${nav("folder", "Projects")}${data.members ? nav("users", "Team") : ""}${data.audit ? nav("history", "Audit log") : ""}
  <p class="navlabel">Security</p>${nav("device", "Sessions")}</div>
- <div class="profile"><span class="avatar">${cap(data.name[0])}</span><div><strong>${cap(data.name)}</strong><small>${cap(data.team)}</small></div>${btn("logout", "lock", "Lock vault")}</div></aside>
+ <div class="profile"><span class="avatar">${cap(data.name[0])}</span><div><strong>${cap(data.name)}</strong><small>${cap(data.team)}</small></div>${btn("logout", "lock", "Sign out")}</div></aside>
  <section class="workspace"><header>${btn("menu", "menu", "Menu", "mobile icon")}
- ${vault ? `<div class="search">${icon("search")}<input type="search" aria-label="Search vault" placeholder="Search vault" value="${esc(query)}"><kbd>/</kbd></div><button class="primary" data-a="new" aria-label="New item">${icon("plus")}<span class="newlabel">New item</span></button>` : `<div class="inline muted">${icon("shield")} Isolated workspace</div>${btn("refresh", "refresh", "Refresh", "border")}`}</header>
+ ${vault ? `<div class="search">${icon("search")}<input type="search" aria-label="Search vault" placeholder="Search vault" value="${esc(query)}"><kbd>/</kbd></div>${btn("sync", "refresh", "Sync Vaultwarden")}<button class="primary" data-a="new" aria-label="New item">${icon("plus")}<span class="newlabel">New item</span></button>` : `<div class="inline muted">${icon("shield")} Isolated workspace</div>${btn("refresh", "refresh", "Refresh", "border")}`}</header>
  ${vault ? `<div class="split ${viewing ? "viewing" : ""}"><section class="list"><div class="listtop between"><h1>${view === "star" ? "Favorites" : "All items"}</h1><button data-a="sort" class="muted">${icon("sort", 16)}${ordered ? "A–Z" : "Recent"}</button></div><div class="listbody"></div></section><section class="detail"></section></div>` : `<div class="page"><div class="content">${page()}</div></div>`}
  </section></div>`;
   if (vault) list();
@@ -125,7 +145,9 @@ function list() {
         .includes(query.toLowerCase()),
   );
   items.sort((a, b) =>
-    ordered ? a.title.localeCompare(b.title) : b.updated - a.updated,
+    ordered
+      ? a.title.localeCompare(b.title)
+      : Date.parse(b.updated) - Date.parse(a.updated),
   );
   const current = items.find((i) => i.id === selected) || items[0];
   selected = current?.id;
@@ -135,7 +157,8 @@ function list() {
         (i) =>
           `<button class="item ${i.id === selected ? "selected" : ""}" data-a="item:${i.id}">${mark(i)}<span><strong>${esc(i.title)}</strong><small>${esc(i.username || i.site || "Login")}</small></span>${i.favorite ? `<span class="gold">${icon("star", 15)}</span>` : ""}</button>`,
       )
-      .join("") || '<p class="empty">No matching items</p>';
+      .join("") ||
+    '<p class="empty">No matching items. Use New item to add a login.</p>';
   $(".detail").innerHTML =
     btn("back", "back", "Back to items", "back") +
     (current
@@ -145,18 +168,21 @@ function list() {
 function detail(i) {
   const field = (title, value, action) =>
     `<div class="data between"><div><small>${title}</small><div class="value">${esc(value || "—")}</div></div>${value ? btn("copy:" + action, "copy", "Copy " + title.toLowerCase()) : ""}</div>`;
-  return `<div class="content"><div class="summary between"><div class="row">${mark(i, true)}<div><h1>${esc(i.title)}</h1><p class="muted">Login · Personal</p></div></div>
+  return `<div class="content"><div class="summary between"><div class="row">${mark(i, true)}<div><h1>${esc(i.title)}</h1><p class="muted">Login · Vaultwarden</p></div></div>
  <div class="actions">${btn("favorite", "star", i.favorite ? "Remove favorite" : "Add favorite", i.favorite ? "icon gold" : "icon")}<button data-a="editItem" class="border">${icon("edit", 16)} Edit</button></div></div>
  <div class="card">${field("Username", i.username, "username")}
  <div class="data between"><div><small>Password</small><div class="value password">••••••••••••</div></div><div class="actions">${btn("reveal", "eye", "Reveal password")}${btn("copy:password", "copy", "Copy password")}</div></div>
  ${field("Website", i.site, "site")}</div>
  <p class="eyebrow">Notes</p><div class="card note">${esc(i.notes || "No notes yet")}</div>
  ${i.tag ? `<p class="eyebrow">Tags</p><span class="pill">${icon("tag", 13)}${esc(i.tag)}</span>` : ""}
- <div class="foot row">${icon("history", 15)} Updated ${time(i.updated)}</div></div>`;
+ <div class="foot row">${icon("history", 15)} Updated ${time(Date.parse(i.updated) / 1000)}</div></div>`;
 }
 const actionButton = (action, label, cls = "border") =>
   `<button class="${cls}" data-a="${action}">${label}</button>`;
 function page() {
+  if (view === "vault" || view === "star")
+    return `<form class="card unlock" id="unlock"><span class="mark big key">${icon("lock")}</span><p class="eyebrow">Vaultwarden · Personal</p><h1>Your vault is locked</h1><p class="muted">Enter a one-time grant for <strong>${data.name}</strong> from the personal vault console. Your workspace stays available while the vault is locked.</p><label class="fieldlabel" for="grant">Personal unlock grant</label><input id="grant" name="grant" type="password" maxlength="32" autocomplete="off" required><p class="error" role="alert"></p><button class="primary">Unlock personal vault</button></form>`;
+
   const p = data.project,
     can = (a) => data.permissions.includes(a);
   const heading = (h, t) => `<h1>${h}</h1><p class="muted">${t}</p>`;
@@ -273,12 +299,39 @@ function openForm(project, isNew) {
   modal.showModal();
 }
 async function change(action, body = {}) {
+  const personal = [
+    "unlock",
+    "lock",
+    "save",
+    "rotate",
+    "delete",
+    "sync",
+    "favorite",
+  ].includes(action);
+  const started = vaultEpoch;
   const result = await api(action, body);
-  if (!result.name) {
+  if (personal) {
+    if (started !== vaultEpoch) return;
+    if (action === "lock") {
+      forgetVault();
+      view = "vault";
+    } else {
+      unlocked = true;
+      data.items = result.items;
+      clearTimeout(vaultTimer);
+      vaultTimer = setTimeout(() => {
+        if (unlocked) {
+          forgetVault();
+          shell();
+          api("lock").catch(() => {});
+        }
+      }, 295000);
+    }
+  } else if (!result.name) {
     signedOut();
     return;
   }
-  data = result;
+  if (!personal) data = { ...result, items: data?.items || [] };
   if (result.selected) {
     selected = result.selected;
     viewing = true;
@@ -294,7 +347,10 @@ document.addEventListener("submit", async (e) => {
   const submit = form.querySelector(".primary");
   submit.disabled = true;
   try {
-    if (form.id === "login") {
+    if (form.id === "unlock") {
+      submit.textContent = "Opening Vaultwarden…";
+      await change("unlock", fields);
+    } else if (form.id === "login") {
       await api("login", fields);
       await change("state");
     } else {
@@ -302,7 +358,7 @@ document.addEventListener("submit", async (e) => {
         await change("edit", { revision: data.project.revision, fields });
       else
         await change("save", {
-          id: Number(modal.dataset.id) || null,
+          id: modal.dataset.id || null,
           ...fields,
         });
       modal.close();
@@ -312,6 +368,10 @@ document.addEventListener("submit", async (e) => {
     form.querySelector(".error").textContent = err.message;
     if (form.id === "login") form.reset();
   } finally {
+    if (form.id === "unlock") {
+      submit.textContent = "Unlock personal vault";
+      form.reset();
+    }
     submit.disabled = false;
   }
 });
@@ -360,7 +420,31 @@ document.addEventListener("click", async (e) => {
   try {
     if (a === "menu") return $("aside").classList.toggle("open");
     if (a === "close") return modal.close();
+    if (a === "sync") {
+      await change("sync");
+      toast("Vault synchronized");
+      return;
+    }
+    if (a === "nav" && v === "lock") {
+      forgetVault();
+      view = "vault";
+      shell();
+      await api("lock");
+      return;
+    }
     if (a === "nav") {
+      const leavingPersonal =
+        !["vault", "star"].includes(v) && ["vault", "star"].includes(view);
+      if (leavingPersonal) {
+        forgetVault();
+        shell();
+        try {
+          await api("lock");
+        } catch (error) {
+          if (!data) return;
+          toast("Vault unavailable. Personal view cleared.");
+        }
+      }
       view = v;
       query = "";
       viewing = false;
@@ -368,7 +452,7 @@ document.addEventListener("click", async (e) => {
       return;
     }
     if (a === "item") {
-      selected = Number(v);
+      selected = v;
       viewing = true;
       $(".split").classList.add("viewing");
       list();
@@ -414,7 +498,7 @@ document.addEventListener("click", async (e) => {
         )
       )
         return;
-      await change(a, { id: Number(modal.dataset.id) });
+      await change(a, { id: modal.dataset.id });
       modal.close();
       toast(a === "rotate" ? "New password generated" : "Login deleted");
       return;
