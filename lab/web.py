@@ -18,6 +18,7 @@ from pathlib import Path
 
 from .common import Failure, require
 from .sessions import DEFAULTS, ROOT, initialize, request
+from .tunnel import bridge
 
 FILES = {
     "/": ("index.html", "text/html"),
@@ -73,7 +74,13 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             cookies = SimpleCookie(self.headers.get("Cookie", ""))
             raw = cookies["__Host-kp"].value if "__Host-kp" in cookies else ""
-            result, cookie = request(self.server.db, raw, self.path[5:], body)
+            result, cookie = request(
+                self.server.db,
+                raw,
+                self.path[5:],
+                body,
+                "https://" + self.server.address,
+            )
             self.reply(200, json.dumps(result).encode(), cookie=cookie)
         except Failure as err:
             self.reply(
@@ -105,11 +112,12 @@ def serve():
     )
     with (
         tempfile.TemporaryDirectory(dir="/dev/shm", prefix="kp-web-") as tmp,
+        bridge(),
         LocalServer(("127.0.0.1", 0), Handler) as server,
     ):
         folder = Path(tmp)
         server.db = initialize(folder)
-        server.address = f"127.0.0.1:{server.server_port}"
+        server.address = f"localhost:{server.server_port}"
         key, cert = folder / "key.pem", folder / "cert.pem"
         subprocess.run(
             [
@@ -124,7 +132,7 @@ def serve():
                 "-subj",
                 "/CN=localhost",
                 "-addext",
-                "subjectAltName=IP:127.0.0.1",
+                "subjectAltName=DNS:localhost",
                 "-keyout",
                 key,
                 "-out",
@@ -149,7 +157,11 @@ def serve():
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield folder, "https://" + server.address, pin
+            yield (
+                folder,
+                "https://" + server.address,
+                pin + "," + (Path(os.environ["KP_CHANNELS"]) / "vault.pin").read_text(),
+            )
         finally:
             server.shutdown()
             thread.join()

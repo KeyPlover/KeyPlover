@@ -13,11 +13,12 @@ The [research repository](https://github.com/KeyPlover/research) records the pro
 |Configuration collaboration|Verified [concurrent editing and revision review](CONFIGURATION.md#editing-and-reviewing-a-shared-draft), conflict handling, change requests, approval invalidation and approved execution.|
 |Next · recovery resilience|Test interrupted exports and independent physical infrastructure with externally retained recovery records and audit evidence.|
 |Authenticated team workflow|Verified generated workspace credentials, five permission sets, distinct reviewer thresholds, withdrawal, access revocation and recorded admission decisions. [Walkthrough](CONFIGURATION.md#synthetic-accounts-and-teams)|
-|Web sessions and MFA|Verified [private Chromium sessions](WEB.md), password and TOTP checks, replay rejection, timeouts, user-scoped items and session termination. Browser profiles share one trusted lab operator.|
-|Web interface|Verified search, favorites, generated logins, configuration review, team revocation and audit views in isolated Chromium. Personal items now use a disposable stock Vaultwarden service.|
-|Encrypted personal integration|Verified CLI writes and sync, protected backup fields, lock and fresh stock web-client readback. A separate grant gates personal access. [Run the lab](WEB.md)|
+|Web sessions and MFA|Verified [private Chromium sessions](WEB.md), password and TOTP checks, replay rejection, timeouts, user-scoped sessions and session termination. Browser profiles share one trusted lab operator.|
+|Web interface|Verified configuration review, team revocation and audit views in isolated Chromium. Personal item management moved to a separate stock browser window.|
+|Encrypted personal integration|Verified browser writes, protected backup fields, lock and fresh web-client readback. Removed the server-side CLI and personal plaintext API. [Run the lab](WEB.md)|
 |MFA custody|Isolated verification and seed storage from the workspace. Tested replay rejection and loss of the offline custodian. Docker administration is trusted.|
-|Next · trust boundaries|Evaluate independent device custody, client-only decryption and external audit retention. Exercise simultaneous personal edits without silent overwrites.|
+|Security keys and recovery|Tested virtual CTAP2 devices, mandatory key sign-in after enrollment, lost-key replacement and forgotten-password reset. Each recovery rotates the offline code and ends workspace sessions.|
+|Next · trust boundaries|Validate dedicated physical keys, evaluate attestation and external audit retention, and exercise independent personal edits.|
 |Hardening|Exercise additional platforms and service upgrades. Review incident procedures and obtain an independent security assessment before considering real data.|
 
 No production deployment or migration is scheduled.

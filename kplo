@@ -18,7 +18,7 @@ from lab.profiles import load, report
 from lab.recovery import RecoverySet, write_once
 
 LAB = Path(__file__).resolve().parent / "lab"
-BROWSER = "keyplover-local-browser:1.56.0"
+BROWSER = "keyplover-local-browser:1.56.0-fido"
 WEB = LAB.parent / "tests/browser"
 VW = "vaultwarden/server@sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f"
 BAO = "openbao/openbao@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908"
@@ -422,7 +422,7 @@ def main():
         from lab.isolated import run
 
         return run(VW, PYTHON, BROWSER, sys.argv[1] == "ui-test")
-    if sys.argv[1:2] in (["factor"], ["personal"]):
+    if sys.argv[1:2] == ["factor"]:
         from lab.isolated import console
 
         return console(sys.argv[1:])

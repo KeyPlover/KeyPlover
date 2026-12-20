@@ -1,11 +1,11 @@
-"""Per-run offline personal and authenticator containers, never a Docker socket mount."""
+"""Per-run offline TLS relay and authenticator containers, never a Docker socket mount."""
 
+import base64
 import hashlib
 import json
 import os
 import re
 import secrets
-import shutil
 import signal
 import sqlite3
 import subprocess
@@ -18,7 +18,6 @@ from pathlib import Path
 from .channel import USERS, call
 
 ROOT = Path(__file__).resolve().parents[1]
-CLI_DIGEST = "82e3463fac361025804f57bbdc8070ab9b4b0459888ebeb7b771981e6003e746"
 
 
 def docker(*args, data=b"", check=True):
@@ -38,7 +37,7 @@ def credential(label, service, user):
     if (
         not re.fullmatch("kp-[a-f0-9]{16}", label)
         or user not in USERS
-        or service not in ("factor", "personal")
+        or service != "factor"
     ):
         raise ValueError
     return docker(
@@ -56,12 +55,6 @@ def console(args):
 @contextmanager
 def stack(vw, python, browser):
     local()
-    executable = shutil.which("bw")
-    if (
-        not executable
-        or hashlib.sha256(Path(executable).read_bytes()).hexdigest() != CLI_DIGEST
-    ):
-        sys.exit("Pinned bw 2026.10.1 required on PATH. See WEB.md.")
     label = "kp-" + secrets.token_hex(8)
     with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="kp-links-") as tmp:
         base = Path(tmp)
@@ -102,7 +95,7 @@ def stack(vw, python, browser):
                     "-e",
                     "ROCKET_PORT=8443",
                     "-e",
-                    "DOMAIN=https://localhost:8443",
+                    "DOMAIN=https://127.0.0.1:8443",
                     "-e",
                     'ROCKET_TLS={certs="/data/cert.pem",key="/data/key.pem"}',
                     "-e",
@@ -129,20 +122,18 @@ def stack(vw, python, browser):
             else:
                 sys.exit("Disposable vault unavailable")
             cert = docker("exec", server, "cat", "/data/cert.pem")
-            for name in ("personal", "factor"):
+            for name in ("tunnel", "factor"):
                 link = base / name
                 link.mkdir(mode=0o700)
                 mounts = ["-v", f"{link}:/channel"]
                 for module in ("channel", name):
                     mounts += ["-v", f"{ROOT}/lab/{module}.py:/app/lab/{module}.py:ro"]
-                if name == "personal":
-                    mounts += ["-v", f"{Path(executable).resolve()}:/bw:ro"]
                 command = ("python", "-B", "-m", "lab." + name)
-                node = start(
+                start(
                     name,
-                    browser if name == "personal" else python,
-                    *command if name == "factor" else ("sleep", "3600"),
-                    network="container:" + server if name == "personal" else "none",
+                    python,
+                    *command,
+                    network="container:" + server if name == "tunnel" else "none",
                     mounts=mounts,
                     opt=(
                         "--read-only",
@@ -158,31 +149,21 @@ def stack(vw, python, browser):
                         "/app",
                     ),
                 )
-                if name == "personal":
-                    # docker exec -d does not forward stdin. Write the public certificate first.
-                    docker(
-                        "exec",
-                        "-i",
-                        node,
-                        "sh",
-                        "-ec",
-                        "cat >/tmp/public.pem",
-                        data=cert,
-                    )
-                    docker(
-                        "exec",
-                        "-d",
-                        node,
-                        "sh",
-                        "-ec",
-                        "exec python -B -m lab.personal </tmp/public.pem",
-                    )
                 for _ in range(60):
                     if (link / "socket").is_socket():
                         break
                     time.sleep(0.15)
                 else:
                     sys.exit(name + " did not start")
+            pub = subprocess.check_output(
+                ["openssl", "x509", "-pubkey", "-noout"], input=cert
+            )
+            der = subprocess.check_output(
+                ["openssl", "pkey", "-pubin", "-outform", "DER"], input=pub
+            )
+            (base / "vault.pin").write_text(
+                base64.b64encode(hashlib.sha256(der).digest()).decode()
+            )
             yield label, base
         finally:
             ids = (
@@ -234,15 +215,6 @@ def verify_storage(label, base):
         "PASS  Vaultwarden backup contains protected title, note, username and password",
         flush=True,
     )
-    docker(
-        "exec",
-        label + "-personal",
-        "python",
-        "-B",
-        "-c",
-        "from lab.personal import web; web('alice',False,{'title':'Fieldwork','notes':'Synthetic vault interoperability check'})",
-    )
-    print("PASS  fresh stock web vault decrypted the CLI item and locked", flush=True)
 
 
 def verify_custody(label, base):
@@ -270,6 +242,14 @@ def run(vw, python, browser, test=False):
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     if not test and not (sys.stdin.isatty() and sys.stdout.isatty()):
         sys.exit("Run ./kplo ui in a private interactive terminal")
+    if not test:
+        from importlib.metadata import PackageNotFoundError, version
+
+        try:
+            if version("fido2") != "2.3.0":
+                raise PackageNotFoundError
+        except PackageNotFoundError:
+            sys.exit("Activate the lab environment with fido2 2.3.0 first. See WEB.md.")
     local()
     endpoint = (
         docker("context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
@@ -287,7 +267,7 @@ def run(vw, python, browser, test=False):
 def execute(label, base, browser, test):
     if not test:
         print(
-            f"Separate terminal commands • ./kplo factor {label} alice  •  ./kplo personal {label} alice",
+            f"Separate terminal command • ./kplo factor {label} alice",
             flush=True,
         )
         subprocess.run(

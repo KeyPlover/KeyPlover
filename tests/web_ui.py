@@ -1,10 +1,12 @@
 """Cross-service browser drill. Out-of-band codes enter only through test stdin."""
 
+import secrets
 import sys
 import time
 import traceback
 from pathlib import Path
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeout
 from playwright.sync_api import sync_playwright
 
 from lab.web import serve
@@ -17,11 +19,94 @@ def issue(service, name):
     return input()
 
 
+def stock(browser):
+    master = secrets.token_urlsafe(27) + "aA1!"
+    secret = secrets.token_urlsafe(24)
+    leaks = []
+    for restore in (False, True):
+        page = browser.new_page(locale="en-US")
+        page.set_default_timeout(15000)
+
+        def inspect(req):
+            payload = req.post_data_buffer or b""
+            if any(
+                x.encode() in payload
+                for x in (
+                    master,
+                    secret,
+                    "Fieldwork",
+                    "Synthetic vault interoperability check",
+                    "alice@keyplover.test",
+                )
+            ):
+                leaks.append(True)
+
+        page.on("request", inspect)
+        page.goto("https://127.0.0.1:8443/#/" + ("login" if restore else "register"))
+
+        def click(text, page=page):
+            page.get_by_text(text, exact=True).first.click()
+
+        page.locator("input[type=email]:visible").fill("trial@example.com")
+        click("Continue")
+        password = master
+        if restore:
+            page.locator("input[type=password]:visible").first.fill(password)
+            page.get_by_role("button", name="Log in", exact=True).click()
+        else:
+            page.locator("input[type=password]:visible").first.wait_for()
+            for field in page.locator("input[type=password]:visible").all():
+                field.fill(password)
+            page.locator("input[type=checkbox]").uncheck()
+            page.get_by_role("button", name="Create account").click()
+        extension = page.get_by_text("Add it later", exact=True)
+        account = page.get_by_text("TR", exact=True).filter(visible=True).first
+        extension.or_(account).first.wait_for()
+        if extension.is_visible():
+            click("Add it later")
+            click("Skip to web app")
+        account.wait_for()
+        try:
+            page.get_by_text("Skip", exact=True).click(timeout=3000)
+        except PlaywrightTimeout:
+            pass
+        item = "Fieldwork"
+        note = "Synthetic vault interoperability check"
+        if restore:
+            click(item)
+        else:
+            click("Add item")
+            page.get_by_label("Item name").first.fill(item)
+            page.get_by_label("Username").first.fill("alice@keyplover.test")
+            page.locator("input[type=password]:visible").first.fill(secret)
+            page.locator("textarea:visible").fill(note)
+            click("Save")
+        page.get_by_text("View login", exact=True).first.wait_for()
+        if page.locator("textarea:visible").first.input_value() != note:
+            raise RuntimeError("item mismatch")
+        page.get_by_role("button", name="Close").first.click()
+        click("TR")
+        click("Lock now")
+        locked = (
+            page.get_by_text("Your vault is locked", exact=True)
+            .filter(visible=True)
+            .first
+        )
+        locked.wait_for()
+        page.close()
+        assert not leaks
+    print(
+        "PASS  stock browser created, locked and reopened the item without plaintext request markers"
+    )
+
+
 def run():
     with serve() as (home, url, pin), sync_playwright() as runtime:
         browser = runtime.chromium.launch(
             args=["--ignore-certificate-errors-spki-list=" + pin]
         )
+
+        stock(browser)
 
         def click(page, key):
             page.locator(f'[data-a="{key}"]:visible').first.click()
@@ -37,7 +122,7 @@ def run():
             page.locator("#password").fill((home / "passwords" / name).read_text())
             page.locator("#code").fill(issue("factor", name))
             page.locator("#login button").click()
-            page.locator("#grant").wait_for()
+            page.locator('[data-a="openVault"]').wait_for()
             cookie = context.cookies()[0]
             assert (
                 cookie["secure"]
@@ -45,11 +130,6 @@ def run():
                 and cookie["sameSite"] == "Strict"
             )
             return page
-
-        def unlock(page, who):
-            page.locator("#grant").fill(issue("personal", who))
-            page.locator("#unlock button").click()
-            page.locator('[data-a="new"]').wait_for()
 
         def shot(page, name):
             if Path("/shots").is_dir():
@@ -72,60 +152,14 @@ def run():
         assert not alice.evaluate(
             "document.cookie || localStorage.length || sessionStorage.length"
         )
-        unlock(alice, "alice")
-        click(alice, "new")
-        alice.locator("#title").fill("Fieldwork")
-        alice.locator("#username").fill("alice@keyplover.test")
-        alice.locator("#site").fill("fieldwork.test")
-        alice.locator("#notes").fill("Synthetic vault interoperability check")
-        alice.locator("#tag").fill("Design")
-        alice.locator("#itemForm .primary").click()
-        alice.get_by_role("heading", name="Fieldwork").wait_for()
-        click(alice, "favorite")
-        alice.locator('[aria-label="Remove favorite"]').wait_for()
-        click(alice, "reveal")
-        alice.locator(".password.reveal").wait_for()
-        first = alice.locator(".password").inner_text()
-        click(alice, "reveal")
-        alice.on("dialog", lambda dialog: dialog.accept())
-        click(alice, "editItem")
-        click(alice, "rotate")
-        alice.get_by_text("New password generated", exact=True).wait_for()
-        click(alice, "reveal")
-        alice.locator(".password.reveal").wait_for()
-        rotated = alice.locator(".password").inner_text()
-        assert rotated and first != rotated
-        click(alice, "reveal")
-        click(alice, "nav:lock")
-        alice.locator("#grant").wait_for()
-        assert "Fieldwork" not in alice.locator("body").inner_text()
-        unlock(alice, "alice")
-        alice.get_by_role("heading", name="Fieldwork").wait_for()
-        click(alice, "reveal")
-        alice.locator(".password.reveal").wait_for()
-        assert alice.locator(".password").inner_text() == rotated
-        click(alice, "reveal")
-        click(alice, "sync")
-        alice.get_by_text("Vault synchronized", exact=True).wait_for()
-        alice.locator("#toast").wait_for(state="hidden")
-        shot(alice, "vault")
+        with alice.context.expect_page() as popup:
+            click(alice, "openVault")
+        vault = popup.value
+        vault.wait_for_url("https://127.0.0.1:8443/**")
+        assert not vault.evaluate("window.opener")
+        vault.close()
         for path in home.glob("lab.db*"):
-            raw = path.read_bytes()
-            assert all(
-                v.encode() not in raw
-                for v in (
-                    "Fieldwork",
-                    "Synthetic vault interoperability check",
-                    first,
-                    rotated,
-                )
-            )
-        print(
-            "PASS  fresh client recovered rotated Vaultwarden item and workspace database contains no item markers"
-        )
-        click(alice, "nav:star")
-        alice.locator("input[type=search]").fill("Field")
-        assert alice.locator(".item").count() == 1
+            assert b"Fieldwork" not in path.read_bytes()
         click(alice, "nav:folder")
         alice.locator('[data-a="editProject"]').wait_for()
         assert alice.locator('[data-a="nav:lock"]').count() == 0
@@ -153,27 +187,152 @@ def run():
         click(alice, "refresh")
         alice.get_by_text("Pending", exact=True).wait_for()
         mobile = signin("bob", 390)
-        unlock(mobile, "bob")
-        assert "Fieldwork" not in mobile.locator("body").inner_text()
         assert mobile.evaluate("document.documentElement.scrollWidth<=innerWidth")
-        click(mobile, "new")
-        mobile.locator("#title").fill("Disposable")
-        mobile.locator("#itemForm .primary").click()
-        mobile.get_by_role("heading", name="Disposable").wait_for()
-        mobile.on("dialog", lambda dialog: dialog.accept())
-        click(mobile, "editItem")
-        click(mobile, "delete")
-        mobile.get_by_text("Login deleted", exact=True).wait_for()
         click(mobile, "menu")
         click(mobile, "nav:device")
         mobile.get_by_text("This browser").wait_for()
         click(mobile, "menu")
         click(mobile, "logout")
         mobile.locator("#login").wait_for()
-        browser.close()
-        print(
-            "PASS  personal lock, separate account, MFA, review, revocation, mobile and logout"
+        print("PASS  separate origins, review, revocation, mobile and logout")
+        keys = alice.context.new_cdp_session(alice)
+        keys.send("WebAuthn.enable")
+
+        def device():
+            return keys.send(
+                "WebAuthn.addVirtualAuthenticator",
+                {
+                    "options": {
+                        "protocol": "ctap2",
+                        "transport": "usb",
+                        "hasUserVerification": True,
+                        "isUserVerified": True,
+                        "automaticPresenceSimulation": True,
+                    }
+                },
+            )["authenticatorId"]
+
+        first = device()
+        password = (home / "passwords/alice").read_text()
+        click(alice, "nav:device")
+        shot(alice, "sessions")
+        click(alice, "enroll")
+        alice.locator("#enroll #password").fill(password)
+        alice.locator("#enroll .primary").click()
+        code = alice.locator("#recovery").inner_text(timeout=12000)
+        assert len(code) == 32 and code.encode() not in (home / "lab.db").read_bytes()
+        click(alice, "done")
+
+        def keylogin(method="signin", recovery=None):
+            alice.locator("#name").fill("alice")
+            alice.locator("#password").fill(password)
+            alice.locator("#method").select_option(method)
+            if recovery:
+                alice.locator("#code").fill(recovery)
+            alice.locator("#login button").click()
+
+        from unittest.mock import patch
+
+        from lab.common import Failure
+        from lab.sessions import request
+
+        db = home / "lab.db"
+
+        def begin():
+            return request(
+                db,
+                "",
+                "key-begin",
+                {"name": "alice", "password": password, "purpose": "signin"},
+                url,
+            )[0]
+
+        def denied(ticket, credential, origin):
+            try:
+                request(
+                    db,
+                    "",
+                    "key-finish",
+                    {"ticket": ticket, "credential": credential},
+                    origin,
+                )
+            except Failure:
+                return
+            raise AssertionError("Unexpected assertion accepted")
+
+        options = begin()
+        proof = alice.evaluate(
+            """async options => (await navigator.credentials.get({
+            publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options)
+        })).toJSON()""",
+            options["publicKey"],
         )
+        denied(options["ticket"], proof, "https://localhost:1")
+        denied(options["ticket"], proof, url)
+        denied(begin()["ticket"], proof, url)
+        options = begin()
+        proof = alice.evaluate(
+            """async options => (await navigator.credentials.get({
+            publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options)
+        })).toJSON()""",
+            options["publicKey"],
+        )
+        with patch("lab.sessions.time.time", return_value=time.time() + 61):
+            denied(options["ticket"], proof, url)
+        print(
+            "PASS  wrong origin, spent ticket, challenge mismatch and expiry rejected"
+        )
+        keylogin()
+        alice.locator('[data-a="openVault"]').wait_for(timeout=10000)
+        click(alice, "nav:device")
+        alice.get_by_text("Required", exact=True).wait_for()
+        shot(alice, "key")
+        previous = alice.context.cookies(url)[0]["value"]
+        alice.context.clear_cookies()
+        alice.reload()
+        keys.send("WebAuthn.removeVirtualAuthenticator", {"authenticatorId": first})
+        device()
+        keylogin("recover", code)
+        replacement = alice.locator("#recovery").inner_text(timeout=12000)
+        assert replacement != code
+        click(alice, "done")
+        try:
+            request(home / "lab.db", previous, "state", {})
+        except Failure:
+            pass
+        else:
+            raise AssertionError("Previous session survived recovery")
+        keylogin("recover", code)
+        alice.get_by_text("Sign-in failed", exact=True).wait_for(timeout=5000)
+        keylogin()
+        alice.locator('[data-a="openVault"]').wait_for(timeout=10000)
+        print(
+            "PASS  virtual USB security key, sign-in, lost-key replacement, session invalidation and recovery replay rejection"
+        )
+        click(alice, "logout")
+        alice.locator("#name").fill("alice")
+        alice.locator("#method").select_option("reset")
+        alice.locator("#code").fill(replacement)
+        new_password = secrets.token_urlsafe(24)
+        alice.locator("#newPassword").fill(new_password)
+        alice.locator("#login button").click()
+        rotated = alice.locator("#recovery").inner_text(timeout=12000)
+        assert rotated != replacement
+        click(alice, "done")
+        keylogin()
+        alice.get_by_text("Sign-in failed", exact=True).wait_for(timeout=5000)
+        password = new_password
+        keylogin()
+        alice.locator('[data-a="openVault"]').wait_for(timeout=10000)
+        for path in home.glob("lab.db*"):
+            assert all(
+                value.encode() not in path.read_bytes()
+                for value in (code, replacement, rotated, password)
+            )
+        print(
+            "PASS  password reset with registered key and recovery code, old password rejected"
+        )
+        browser.close()
 
 
 if __name__ == "__main__":

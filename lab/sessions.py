@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from . import security_keys
 from .access import DEFAULTS, TEAMS, active, log, manage
 from .channel import call
 from .common import Failure, require
@@ -17,7 +18,6 @@ from .team import cli, decision, edit, revision, transaction, transition
 ROOT = Path(__file__).resolve().parents[1]
 IDLE = 300
 LIFETIME = 1800
-PERSONAL = {"unlock", "lock", "sync", "reveal", "favorite", "save", "rotate", "delete"}
 
 
 def verify(user, code):
@@ -25,13 +25,6 @@ def verify(user, code):
         return call("factor", user=user, code=code).get("ok") is True
     except (OSError, ValueError, KeyError):
         return False
-
-
-def close_client(user, sid):
-    try:
-        call("personal", user=user, action="lock", sid=sid, body={})
-    except (OSError, ValueError, KeyError):
-        pass
 
 
 def derive(password, salt):
@@ -65,6 +58,7 @@ def initialize(folder):
         db.execute(
             "CREATE TABLE sessions(id TEXT PRIMARY KEY,verifier BLOB UNIQUE,name TEXT,started INTEGER,seen INTEGER)"
         )
+        security_keys.setup(db)
         for name in DEFAULTS:
             password = secrets.token_urlsafe(16)
             salt = secrets.token_bytes(16)
@@ -80,10 +74,10 @@ def fingerprint(raw):
     return hashlib.sha256(raw.encode()).digest()
 
 
-def login(db, body, now):
+def check_password(db, body, now, purpose):
     name = body.get("name")
-    password = body.get("password")
-    code = body.get("code")
+    password = body.get("password", "")
+    code = body.get("code", "")
     require(
         all(isinstance(x, str) and len(x) <= 128 for x in (name, password, code)),
         "Sign-in failed",
@@ -94,29 +88,38 @@ def login(db, body, now):
     salt, expected, fails, until = row or (bytes(16), bytes(32), 0, 0)
     require(now >= until, "Sign-in failed")
     correct = hmac.compare_digest(derive(password, salt), expected)
-    if not (
-        row and correct and active(db, name, DEFAULTS[name]) and verify(name, code)
-    ):
+    valid = row and (correct or purpose == "reset") and active(db, name, DEFAULTS[name])
+    if valid:
+        key = security_keys.enrolled(db, name)
+        if purpose == "totp":
+            valid = not key and verify(name, code)
+        elif purpose in ("recover", "reset"):
+            valid = key and hmac.compare_digest(key[2], fingerprint(code))
+        elif purpose == "enroll":
+            valid = not key
+        else:
+            valid = bool(key)
+    if not valid:
         db.execute(
             "UPDATE login SET failures=?,until=? WHERE name=?",
             ((fails + 1) % 5, now + 60 if fails == 4 else 0, name),
         )
         raise Failure("Sign-in failed")
     db.execute("UPDATE login SET failures=0,until=0 WHERE name=?", (name,))
+    return name
+
+
+def start_session(db, name, now, previous):
+    db.execute("DELETE FROM sessions WHERE verifier=?", (fingerprint(previous),))
     raw = secrets.token_urlsafe(32)
     db.execute(
         "INSERT INTO sessions VALUES(?,?,?,?,?)",
         (secrets.token_hex(8), fingerprint(raw), name, now, now),
     )
-    return raw, name
+    return raw
 
 
 def session(db, raw, now):
-    for old, user in db.execute(
-        "SELECT id,name FROM sessions WHERE seen<=? OR started<=?",
-        (now - IDLE, now - LIFETIME),
-    ):
-        close_client(user, old)
     db.execute(
         "DELETE FROM sessions WHERE seen<=? OR started<=?", (now - IDLE, now - LIFETIME)
     )
@@ -141,6 +144,7 @@ def state(db, who, team, sid):
         "team": team,
         "permissions": sorted(permissions),
         "sid": sid,
+        "securityKey": bool(security_keys.enrolled(db, who)),
         "sessions": rows(
             db.execute(
                 "SELECT id,started,seen FROM sessions WHERE name=? ORDER BY started DESC",
@@ -170,13 +174,8 @@ def perform(db, action, body, who, team, sid):
             "DELETE FROM sessions WHERE name=? AND id=?", (who, body.get("id"))
         )
         require(cursor.rowcount == 1, "Session unavailable")
-        close_client(who, body["id"])
         return
     if action == "others":
-        for (other,) in db.execute(
-            "SELECT id FROM sessions WHERE name=? AND id!=?", (who, sid)
-        ):
-            close_client(who, other)
         db.execute("DELETE FROM sessions WHERE name=? AND id!=?", (who, sid))
         return
     require(action in TEAMS[team], "Permission denied")
@@ -200,10 +199,7 @@ def perform(db, action, body, who, team, sid):
         )
         manage(db, args, head, env, who)
         if action == "revoke":
-            for (other,) in db.execute(
-                "SELECT id FROM sessions WHERE name=?", (args.member,)
-            ):
-                close_client(args.member, other)
+            db.execute("DELETE FROM challenges WHERE name=?", (args.member,))
             db.execute("DELETE FROM sessions WHERE name=?", (args.member,))
         return
     require(body.get("revision") == head, "Revision changed. Refresh and retry.")
@@ -221,7 +217,8 @@ ACTIONS = {
     "logout",
     "others",
     "end",
-    *PERSONAL,
+    "key-begin",
+    "key-finish",
     "review",
     "submit",
     "approve",
@@ -233,21 +230,18 @@ ACTIONS = {
 }
 
 
-def request(path, raw, action, body):
+def request(path, raw, action, body, origin=None):
     require(action in ACTIONS and type(body) is dict, "Invalid request")
-    if action in PERSONAL:
-        return personal_request(path, raw, action, body), None
     who = "unknown"
     with transaction(path) as db:
         now = int(time.time())
         try:
+            if action in ("key-begin", "key-finish"):
+                require(origin, "Missing origin")
+                return security_keys.ceremony(db, body, now, origin, raw, action)
             if action == "login":
-                raw_new, who = login(db, body, now)
-                for old, user in db.execute(
-                    "SELECT id,name FROM sessions WHERE verifier=?", (fingerprint(raw),)
-                ):
-                    close_client(user, old)
-                db.execute("DELETE FROM sessions WHERE verifier=?", (fingerprint(raw),))
+                who = check_password(db, body, now, "totp")
+                raw_new = start_session(db, who, now, raw)
                 log(db, who, action, "allowed")
                 return {}, raw_new
             sid, who, team = session(db, raw, now)
@@ -260,7 +254,6 @@ def request(path, raw, action, body):
             if action == "check":
                 return {}, None
             if action == "logout":
-                close_client(who, sid)
                 db.execute("DELETE FROM sessions WHERE id=?", (sid,))
                 log(db, who, action, "allowed")
                 return {}, ""
@@ -286,35 +279,3 @@ def request(path, raw, action, body):
             log(db, who, action, "denied")
             db.commit()
             raise
-
-
-def personal_request(path, raw, action, body):
-    # Never hold a SQLite write lock across registration or synchronization.
-    with transaction(path) as db:
-        sid, who, _ = session(db, raw, int(time.time()))
-        require(body.get("session") == sid, "Session ended")
-        db.execute("UPDATE sessions SET seen=? WHERE id=?", (int(time.time()), sid))
-    try:
-        result = call(
-            "personal",
-            user=who,
-            sid=sid,
-            action=action,
-            body={k: v for k, v in body.items() if k != "session"},
-        )
-    except (OSError, ValueError, KeyError):
-        result = {"ok": False, "locked": True}
-    with transaction(path) as db:
-        try:
-            require(
-                session(db, raw, int(time.time()))[:2] == (sid, who), "Session ended"
-            )
-        except Failure:
-            close_client(who, sid)
-            raise
-        log(db, who, "vault-" + action, "allowed" if result.get("ok") else "denied")
-    require(
-        result.get("ok"),
-        "Vault locked" if result.get("locked") else "Vault request failed",
-    )
-    return result

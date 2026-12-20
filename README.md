@@ -6,9 +6,9 @@
 
 ## Explore the interface
 
-![KeyPlover desktop lab showing a synthetic personal login with the password hidden](docs/vault.png)
+![KeyPlover desktop lab showing the independent personal vault launcher](docs/vault.png)
 
-Follow the [web walkthrough](WEB.md) to prepare the pinned Bitwarden CLI and run `./kplo ui`. The personal vault uses stock Vaultwarden, an isolated Bitwarden client and a separate unlock grant. Workspace MFA runs in its own verification service. You can review changes with the personal vault locked. No machine secret backend is attached to the UI.
+Follow the [web walkthrough](WEB.md) to start the isolated desktop lab. A separate stock Vaultwarden window encrypts personal items in Chromium. Workspace users can enroll a WebAuthn security key and recover a lost key or forgotten password with an offline code and their remaining factor. The interface has no machine-secret backend.
 
 ## Try it
 

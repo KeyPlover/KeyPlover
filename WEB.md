@@ -1,36 +1,39 @@
 # KeyPlover web lab
 
-The interface now stores personal logins in a disposable **stock Vaultwarden** instance. A dedicated client uses the stock Bitwarden CLI for encryption, decryption and sync. The workspace database has no personal item table and no authenticator seeds. Every run starts empty. Use invented data only.
+Every run starts with an empty stock Vaultwarden and separate synthetic workspace accounts. Only invented data belongs here. The workspace cannot decrypt the personal vault, recover its master password or access OpenBao.
 
 ## Prepare the lab
 
-Use Linux AMD64, Python 3.10+ with scrypt, local Docker Engine on a Unix socket, Chromium on PATH as `chromium`, OpenSSL, iproute2 and util-linux with unprivileged user and network namespaces enabled. Run the following in a private desktop terminal from the checkout.
+Use Linux AMD64 with Python 3.12 or 3.13, local Docker Engine on a Unix socket, OpenSSL, a recent Chromium on PATH as `chromium`, iproute2 and util-linux with unprivileged user and network namespaces enabled. Prepare dependencies while connected, then run the lab in a private desktop terminal.
 
 ```sh
 ./kplo pull --web
-./tests/bw.sh
-```
-
-These preparation steps require network access. The second downloads the [upstream Linux AMD64 CLI release](https://github.com/bitwarden/clients/releases/tag/cli-v2026.10.1) using curl and unzip. It verifies the archive and binary SHA-256 digests and prints a temporary directory. If you already have that exact binary on PATH, skip the download. Otherwise prepend the printed directory to PATH in the launching shell.
-
-```sh
-export PATH="/path/printed/by/the/installer:$PATH"
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --only-binary=:all: fido2==2.3.0
 ./kplo ui
 ```
 
-Only the binary is mounted. The lab never reads your Bitwarden profile. No host port is published. The browser and workspace share a loopback-only namespace. The personal client shares a different loopback with Vaultwarden. The authenticator has its own offline container. The web lab never starts OpenBao or issues workload credentials.
+With uv, use `uv venv .venv` and `uv pip install fido2==2.3.0` before activation instead. The automated drill uses the hash-pinned browser image and needs no host Python packages or physical key.
 
-## Sign in and unlock separately
+## Sign in and open the vault
 
-1. The launcher prints a random run name and two example commands. Type `alice` at the KeyPlover prompt to see the generated **workspace password**. Sign in as alice in the new Chromium profile.
-2. In a separate private terminal, use `./kplo factor RUN_NAME alice` with that run name. Enter the six-digit code in Chromium. Each 30-second step is accepted once. Only the authenticator container holds the seeds. A missing custodian blocks new sign-ins.
-3. You can now use Projects and Sessions with the personal vault locked. To unlock, run `./kplo personal RUN_NAME alice` in the separate terminal. Enter the one-time grant within 90 seconds. A new grant replaces the previous one. An incorrect submission consumes the outstanding grant. The first unlock provisions a synthetic account with the stock web client and may take several seconds.
-4. Choose **New item**. Add an invented site, username and note. A fresh password is generated inside the personal client. Use Edit to change fields, generate a replacement or move the item to trash. Use the refresh icon to sync before editing from another browser. Concurrent updates to the same personal item are outside the collaboration model.
-5. Choose **Lock personal vault**. Reopening requires a new grant. Switching to workspace or session views also requests a lock. A fresh client downloads and decrypts the saved items. Press **/** to search by title, username, website or tag. Password reveal hides after 12 seconds or when the tab becomes hidden. Copy uses the desktop clipboard.
-6. Type `new` at the original prompt to open a separate profile. Sign in as another test user or sign in again as Alice with a fresh code. Use Sessions to sign out a browser. Use the profile lock button to end the current workspace session.
-7. Type `quit` at the original prompt to remove the lab. Closing a window alone leaves the lab running. The CLI installer directory, Docker images and build cache remain available for reuse.
+1. Type `alice` at the launcher prompt to show the initial workspace password. In another private terminal, run `./kplo factor RUN_NAME alice` with the printed run name. Sign in with the username, password and six-digit code. Each 30-second step is accepted once.
+2. Select **Personal vault → Open web vault**. In the separate Vaultwarden window, create a synthetic account such as `trial@example.com` with a distinct invented master password. Add a login, lock from the profile menu and reopen it in the stock web vault. Only enter the master password in the stock window at `https://127.0.0.1:8443`. KeyPlover runs on a separate localhost origin.
+3. **Lock each window independently.** Workspace logout, expiry, revocation and recovery have no control over a Vaultwarden session. Use a separate profile per person. Type `new` to open another temporary Chromium profile. Choosing another workspace account in the same profile could leave the original personal vault open.
+4. Type `quit` to remove the lab. Closing a window alone leaves it running. Images and build cache remain. No host port is published.
 
-Workspace sessions expire after five idle minutes or 30 minutes total. Background checks never renew the idle timer. Account access lasts one hour. The personal client independently drops inactive sessions after five minutes. Revocation applies on the next request and the page checks every ten seconds and on return to the foreground. Refresh workspace views to see other users' edits.
+Workspace sessions expire after five idle minutes or 30 minutes total. Background checks never renew the idle timer. Account access lasts one hour. Revocation applies on the next request and the page checks every ten seconds and on return to the foreground.
+
+## Security keys and workspace recovery
+
+For a manual trial use a dedicated test FIDO2 roaming key with user verification. The browser may prompt for its PIN or biometric. Never use a production credential. The automated test uses Chromium virtual CTAP2 USB devices.
+
+1. Open **Sessions → Add security key**. Confirm your workspace password, then follow the browser prompt. Enrollment signs out all workspace sessions. Save the single-use recovery code offline, separately from your password and key. It is displayed once.
+2. Choose **Security key** at sign-in. Use your workspace password and registered key. TOTP no longer works for that account.
+3. If the key is lost, choose **Replace a lost security key**. Supply your password and recovery code and register a different key.
+4. If the password is lost, choose **Reset a forgotten password**. Supply the recovery code, choose a new synthetic password of at least 16 characters and verify with the registered key. The launcher only shows the original password, which no longer works.
+5. Either recovery operation ends all workspace sessions, clears pending challenges and replaces the recovery code. Save the new code and sign in again. Losing both factors, or losing one without the recovery code, requires restarting this disposable lab. There is no administrator override.
 
 ## Try collaborative review
 
@@ -43,6 +46,6 @@ The [team rules](CONFIGURATION.md#synthetic-accounts-and-teams) are shared with 
 
 ## Verification
 
-Run `python3 -m unittest discover -s tests` for offline tests and `./tests/web.sh` after preparation for an isolated Chromium walkthrough. It exercises separate accounts, personal lock, password rotation, sync, review, revocation and mobile deletion. It checks for plaintext fixture markers in the workspace and Vaultwarden backup, inspects encrypted item fields and confirms that a fresh stock web client can read the saved note. It also checks the verification-only MFA channel, replay rejection and loss of the custodian.
+Run `python3 -m unittest discover -s tests` and, after image preparation, `./tests/web.sh`. The drill inspects browser requests for synthetic plaintext markers, reopens a saved login in a fresh stock browser context and inspects protected fields in a disposable Vaultwarden backup. It also checks WebAuthn origin, expiry, replay, key replacement, password reset, session invalidation, TOTP custody and collaborative review.
 
-All containers and their private sockets are local. A single trusted Docker administrator can exercise both custody commands. See [security limitations](SECURITY.md#browser-lab) before extending this prototype.
+Read the [security limitations](SECURITY.md#browser-lab) before extending this prototype. Workspace recovery is independent of [service disaster recovery](RECOVERY.md).

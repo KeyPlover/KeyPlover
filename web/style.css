@@ -720,3 +720,30 @@ dialog {
 .unlock input {
   font-family: monospace;
 }
+
+#method,
+#recovery {
+  display: block;
+  width: 100%;
+  border: 1px solid #ccd9df;
+  border-radius: 9px;
+  padding: 12px;
+  background: #f6faf9;
+  color: #183e3c;
+  font-size: 15px;
+}
+#recovery {
+  margin: 22px 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.unlock .primary {
+  margin: 12px 0;
+}
+.unlock .foot {
+  line-height: 1.55;
+}
+input[hidden],
+label[hidden] {
+  display: none;
+}

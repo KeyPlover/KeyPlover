@@ -27,6 +27,8 @@ class Sessions(unittest.TestCase):
     def setUp(self):
         with transaction(self.db) as db:
             db.execute("DELETE FROM sessions")
+            db.execute("DELETE FROM security_keys")
+            db.execute("DELETE FROM challenges")
             db.execute("UPDATE members SET revoked=0,expires=2000000000")
             db.execute("UPDATE login SET failures=0,until=0")
         tmp = tempfile.TemporaryDirectory()
@@ -37,11 +39,8 @@ class Sessions(unittest.TestCase):
         self.factor = Custodian(self.seeds)
 
         def call(service, **kwargs):
-            if service == "factor":
-                return self.factor.verify(**kwargs)
-            if kwargs["action"] == "lock":
-                return {"ok": True}
-            return {"ok": False, "locked": True}
+            self.assertEqual(service, "factor")
+            return self.factor.verify(**kwargs)
 
         self.channel = patch("lab.sessions.call", side_effect=call).start()
         self.clock = patch("lab.sessions.time.time", return_value=1500000000).start()
@@ -101,7 +100,7 @@ class Sessions(unittest.TestCase):
         with self.assertRaises(Failure):
             self.send(b, "reveal", id="sample", user="alice")
         self.assertEqual(self.channel.call_args.kwargs["user"], "admin")
-        self.assertEqual(self.channel.call_args.kwargs["sid"], b[1]["sid"])
+        self.assertEqual(self.channel.call_args.args, ("factor",))
         with self.assertRaises(Failure):
             self.send(a, "revoke", member="admin")
         with self.assertRaises(Failure):
@@ -178,13 +177,79 @@ class Sessions(unittest.TestCase):
         self.assertFalse(self.factor.verify("alice", code)["ok"])
         self.assertFalse(self.factor.verify("unknown", code)["ok"])
 
-    def test_separate_vault_lock_and_session(self):
+    def test_removed_personal_endpoints(self):
         a = self.signin()
-        with self.assertRaises(Failure):
-            self.send(a, "reveal", id="sample")
+        for action in (
+            "unlock",
+            "lock",
+            "reveal",
+            "save",
+            "sync",
+            "delete",
+            "rotate",
+            "favorite",
+        ):
+            with self.assertRaises(Failure):
+                self.send(a, action, id="sample")
         self.send(a, "check")
         self.send(a, "logout")
         self.channel.reset_mock()
         with self.assertRaises(Failure):
             self.send(a, "unlock", grant="fake")
         self.channel.assert_not_called()
+
+    def add_key(self):
+        from lab.security_keys import digest
+
+        code = secrets.token_urlsafe(24)
+        with transaction(self.db) as db:
+            db.execute(
+                "INSERT INTO security_keys VALUES(?,?,?,?)",
+                ("alice", b"fixture", 0, digest(code)),
+            )
+        return code
+
+    def test_key_disables_totp_even_with_valid_code(self):
+        self.add_key()
+        with self.assertRaises(Failure):
+            self.signin()
+        self.channel.assert_not_called()
+
+    def test_recovery_requires_both_password_and_code(self):
+        from lab.sessions import check_password
+
+        code = self.add_key()
+        values = self.credentials("alice")
+        with transaction(self.db) as db:
+            for body in (
+                values,
+                dict(values, password="", code=code),
+                dict(values, name="bob", code=code),
+            ):
+                with self.assertRaises(Failure):
+                    check_password(db, body, self.clock.return_value, "recover")
+            self.assertEqual(
+                check_password(
+                    db, dict(values, code=code), self.clock.return_value, "recover"
+                ),
+                "alice",
+            )
+
+    def test_revocation_excludes_recovery(self):
+        from lab.sessions import check_password
+
+        code = self.add_key()
+        self.send(self.signin("admin"), "revoke", member="alice")
+        with transaction(self.db) as db:
+            for purpose in ("recover", "reset", "signin"):
+                with self.assertRaises(Failure):
+                    check_password(
+                        db,
+                        dict(self.credentials("alice"), code=code),
+                        self.clock.return_value,
+                        purpose,
+                    )
+
+    def test_key_begin_requires_origin(self):
+        with self.assertRaises(Failure):
+            request(self.db, "", "key-begin", self.credentials("alice"))

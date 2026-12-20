@@ -48,16 +48,9 @@ const time = (s) =>
   });
 const btn = (a, k, title, cls = "icon") =>
   `<button class="${cls}" data-a="${a}" title="${title}" aria-label="${title}">${icon(k)}</button>`;
-const mark = (i, big = false) =>
-  `<span class="mark ${i.icon} ${big ? "big" : ""}">${icon(i.icon)}</span>`;
 let data,
   view = "vault",
-  selected,
-  query = "",
-  ordered = false,
-  viewing = false,
   timer,
-  hideTimer,
   epoch = 0;
 function toast(message) {
   clearTimeout(timer);
@@ -77,43 +70,43 @@ async function api(action, body = {}) {
     signedOut();
     throw Error("Sign in to continue");
   }
-  if (value.error === "Vault locked" && data) {
-    forgetVault();
-    shell();
-  }
   if (!response.ok) throw Error(value.error || "Request unavailable");
   return value;
 }
-let unlocked = false,
-  vaultTimer,
-  vaultEpoch = 0;
-function forgetVault() {
-  vaultEpoch++;
-  clearTimeout(vaultTimer);
-  unlocked = false;
-  selected = null;
-  viewing = false;
-  query = "";
-  modal.close();
-  modal.innerHTML = "";
-  if (data) data.items = [];
-}
 function signedOut() {
-  forgetVault();
   epoch++;
   data = null;
-  query = "";
-  selected = null;
   view = "vault";
-  viewing = false;
-  ordered = false;
   modal.close();
   modal.innerHTML = "";
   $("#toast").textContent = "";
-  root.innerHTML = `<div class="login"><form id="login" class="loginbox" autocomplete="off">${brand}<h1>Sign in to KeyPlover</h1><p class="muted">Enter your lab account, generated password and code from the separate MFA custodian.</p>
- ${input("name", "Account", "", 24)}${input("password", "Password", "", 128, "password")}
- <label class="fieldlabel" for="code">Authenticator code</label><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="6-digit code" required autocomplete="off">
- <p class="error" role="alert"></p><button class="primary">${icon("lock")} Sign in</button><div class="foot row">${icon("shield", 15)} Isolated lab · Synthetic data only</div></form></div>`;
+  root.innerHTML = `<div class="login"><form id="login" class="loginbox" autocomplete="off">${brand}<h1>Sign in to KeyPlover</h1>
+  <p class="muted">Use your synthetic workspace credentials.</p>
+  ${input("name", "Account", "", 24)}${input("password", "Password", "", 128, "password")}
+  <label class="fieldlabel" for="method">Verification method</label>
+  <select name="method" id="method"><option value="totp">Authenticator code</option><option value="signin">Security key</option><option value="recover">Replace a lost security key</option><option value="reset">Reset a forgotten password</option></select>
+  <div id="factor"></div><p class="error" role="alert"></p><button class="primary">Sign in</button>
+  <div class="foot row">${icon("shield", 15)} Isolated lab · Synthetic data only</div></form></div>`;
+  $("#method").onchange = () => {
+    const method = $("#method").value;
+    const reset = method === "reset";
+    $("#password").disabled = reset;
+    $("#password").hidden = reset;
+    $('label[for="password"]').hidden = reset;
+    $("#factor").innerHTML = reset
+      ? '<label class="fieldlabel" for="code">One-time recovery code</label><input id="code" name="code" type="password" maxlength="64" required><label class="fieldlabel" for="newPassword">New password · 16 characters minimum</label><input id="newPassword" name="newPassword" type="password" minlength="16" maxlength="128" required><small>Verify with your registered key. All sessions will end.</small>'
+      : method === "totp"
+        ? '<label class="fieldlabel" for="code">Authenticator code</label><input id="code" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required>'
+        : method === "recover"
+          ? '<label class="fieldlabel" for="code">One-time recovery code</label><input id="code" name="code" type="password" maxlength="64" required><small>Connect a replacement key. This signs out every session and retires the previous key.</small>'
+          : '<p class="muted">Connect your security key and follow the browser prompt.</p>';
+    $("#login button").textContent = reset
+      ? "Reset with security key"
+      : method === "recover"
+        ? "Register replacement key"
+        : "Sign in";
+  };
+  $("#method").onchange();
 }
 function input(name, label, value, max, type = "text") {
   return `<label class="fieldlabel" for="${name}">${label}</label><input id="${name}" name="${name}" type="${type}" maxlength="${max}" value="${esc(value)}" ${["title", "name", "password"].includes(name) ? "required" : ""}>`;
@@ -122,67 +115,21 @@ const nav = (key, label, count = "") =>
   `<button data-a="nav:${key}" class="${view === key ? "active" : ""}">${icon(key)}${label}<span class="count">${count}</span></button>`;
 function shell() {
   if (!data) return;
-  const personal = ["vault", "star"].includes(view),
-    vault = personal && unlocked;
   root.innerHTML = `<div class="shell"><aside><div class="between">${brand}${btn("menu", "close", "Close menu", "mobile icon")}</div>
- <div><p class="navlabel">Personal</p>${nav("vault", unlocked ? "All items" : "Personal vault", unlocked ? data.items.length : "")}${unlocked ? nav("star", "Favorites", data.items.filter((i) => i.favorite).length) + nav("lock", "Lock personal vault") : ""}
+ <div><p class="navlabel">Personal</p>${nav("vault", "Personal vault")}
  <p class="navlabel">Workspace</p>${nav("folder", "Projects")}${data.members ? nav("users", "Team") : ""}${data.audit ? nav("history", "Audit log") : ""}
  <p class="navlabel">Security</p>${nav("device", "Sessions")}</div>
  <div class="profile"><span class="avatar">${cap(data.name[0])}</span><div><strong>${cap(data.name)}</strong><small>${cap(data.team)}</small></div>${btn("logout", "lock", "Sign out")}</div></aside>
  <section class="workspace"><header>${btn("menu", "menu", "Menu", "mobile icon")}
- ${vault ? `<div class="search">${icon("search")}<input type="search" aria-label="Search vault" placeholder="Search vault" value="${esc(query)}"><kbd>/</kbd></div>${btn("sync", "refresh", "Sync Vaultwarden")}<button class="primary" data-a="new" aria-label="New item">${icon("plus")}<span class="newlabel">New item</span></button>` : `<div class="inline muted">${icon("shield")} Isolated workspace</div>${btn("refresh", "refresh", "Refresh", "border")}`}</header>
- ${vault ? `<div class="split ${viewing ? "viewing" : ""}"><section class="list"><div class="listtop between"><h1>${view === "star" ? "Favorites" : "All items"}</h1><button data-a="sort" class="muted">${icon("sort", 16)}${ordered ? "A–Z" : "Recent"}</button></div><div class="listbody"></div></section><section class="detail"></section></div>` : `<div class="page"><div class="content">${page()}</div></div>`}
+ <div class="inline muted">${icon("shield")} Isolated workspace</div>${btn("refresh", "refresh", "Refresh", "border")}</header>
+ <div class="page"><div class="content">${page()}</div></div>
  </section></div>`;
-  if (vault) list();
-}
-function list() {
-  const items = data.items.filter(
-    (i) =>
-      (view !== "star" || i.favorite) &&
-      [i.title, i.username, i.tag, i.site]
-        .join(" ")
-        .toLowerCase()
-        .includes(query.toLowerCase()),
-  );
-  items.sort((a, b) =>
-    ordered
-      ? a.title.localeCompare(b.title)
-      : Date.parse(b.updated) - Date.parse(a.updated),
-  );
-  const current = items.find((i) => i.id === selected) || items[0];
-  selected = current?.id;
-  $(".listbody").innerHTML =
-    items
-      .map(
-        (i) =>
-          `<button class="item ${i.id === selected ? "selected" : ""}" data-a="item:${i.id}">${mark(i)}<span><strong>${esc(i.title)}</strong><small>${esc(i.username || i.site || "Login")}</small></span>${i.favorite ? `<span class="gold">${icon("star", 15)}</span>` : ""}</button>`,
-      )
-      .join("") ||
-    '<p class="empty">No matching items. Use New item to add a login.</p>';
-  $(".detail").innerHTML =
-    btn("back", "back", "Back to items", "back") +
-    (current
-      ? detail(current)
-      : '<p class="empty">Select a login to see its details.</p>');
-}
-function detail(i) {
-  const field = (title, value, action) =>
-    `<div class="data between"><div><small>${title}</small><div class="value">${esc(value || "—")}</div></div>${value ? btn("copy:" + action, "copy", "Copy " + title.toLowerCase()) : ""}</div>`;
-  return `<div class="content"><div class="summary between"><div class="row">${mark(i, true)}<div><h1>${esc(i.title)}</h1><p class="muted">Login · Vaultwarden</p></div></div>
- <div class="actions">${btn("favorite", "star", i.favorite ? "Remove favorite" : "Add favorite", i.favorite ? "icon gold" : "icon")}<button data-a="editItem" class="border">${icon("edit", 16)} Edit</button></div></div>
- <div class="card">${field("Username", i.username, "username")}
- <div class="data between"><div><small>Password</small><div class="value password">••••••••••••</div></div><div class="actions">${btn("reveal", "eye", "Reveal password")}${btn("copy:password", "copy", "Copy password")}</div></div>
- ${field("Website", i.site, "site")}</div>
- <p class="eyebrow">Notes</p><div class="card note">${esc(i.notes || "No notes yet")}</div>
- ${i.tag ? `<p class="eyebrow">Tags</p><span class="pill">${icon("tag", 13)}${esc(i.tag)}</span>` : ""}
- <div class="foot row">${icon("history", 15)} Updated ${time(Date.parse(i.updated) / 1000)}</div></div>`;
 }
 const actionButton = (action, label, cls = "border") =>
   `<button class="${cls}" data-a="${action}">${label}</button>`;
 function page() {
-  if (view === "vault" || view === "star")
-    return `<form class="card unlock" id="unlock"><span class="mark big key">${icon("lock")}</span><p class="eyebrow">Vaultwarden · Personal</p><h1>Your vault is locked</h1><p class="muted">Enter a one-time grant for <strong>${data.name}</strong> from the personal vault console. Your workspace stays available while the vault is locked.</p><label class="fieldlabel" for="grant">Personal unlock grant</label><input id="grant" name="grant" type="password" maxlength="32" autocomplete="off" required><p class="error" role="alert"></p><button class="primary">Unlock personal vault</button></form>`;
-
+  if (view === "vault")
+    return `<div class="card unlock"><span class="mark big key">${icon("key")}</span><p class="eyebrow">Personal · Vaultwarden</p><h1>Your personal vault</h1><p class="muted">Open the stock web vault in a separate window. Create a test account with its own invented master password. Your browser encrypts each item before saving it.</p><button class="primary" data-a="openVault">Open web vault ${icon("key", 16)}</button><p class="foot">Lock the vault in its own window. Signing out here only ends your workspace session.</p></div>`;
   const p = data.project,
     can = (a) => data.permissions.includes(a);
   const heading = (h, t) => `<h1>${h}</h1><p class="muted">${t}</p>`;
@@ -206,9 +153,13 @@ function page() {
         .join("") +
       '</div><p class="eyebrow">Account security</p><div class="card">' +
       row(
-        "Authenticator",
-        "Required on every sign-in",
-        '<span class="pill">Enabled</span>',
+        data.securityKey ? "Security key" : "Authenticator code",
+        data.securityKey
+          ? "Required with your password. Keep the recovery code offline."
+          : "Switch to a device-bound security key with user verification.",
+        data.securityKey
+          ? '<span class="pill">Required</span>'
+          : actionButton("enroll", "Add security key", "primary"),
       ) +
       "</div><br>" +
       (data.sessions.length > 1
@@ -288,123 +239,75 @@ function page() {
  }</div><br><div class="row wrap">${controls}</div>`
   );
 }
-function openForm(project, isNew) {
-  const i = isNew ? {} : data.items.find((x) => x.id === selected),
-    p = data.project;
-  modal.innerHTML = `<form id="${project ? "projectForm" : "itemForm"}"><div class="between"><h2>${project ? "Edit preview" : isNew ? "New login" : "Edit login"}</h2><button type="button" class="icon" data-a="close" aria-label="Close">${icon("close")}</button></div>
- ${project ? ["LABEL", "SUFFIX"].map((k) => input(k, k, p.fields[k], 100)).join("") : input("title", "Name", i.title, 60) + input("username", "Username", i.username, 100) + input("site", "Website", i.site, 100) + input("tag", "Tag", i.tag, 24) + `<label class="fieldlabel" for="notes">Notes</label><textarea id="notes" name="notes" maxlength="500">${esc(i.notes)}</textarea>${isNew ? "<small>A synthetic password will be generated.</small>" : ""}`}
- ${!project && !isNew ? '<div class="between item-tools"><button type="button" class="border" data-a="rotate">Generate new password</button><button type="button" class="danger" data-a="delete">Delete</button></div>' : ""}
- <p class="error" role="alert"></p><button class="primary">Save changes</button></form>`;
-  modal.dataset.id = isNew ? "" : selected;
+function openForm(enroll) {
+  modal.innerHTML = `<form autocomplete="off" id="${enroll ? "enroll" : "projectForm"}"><div class="between"><h2>${enroll ? "Add security key" : "Edit preview"}</h2><button type="button" class="icon" data-a="close" aria-label="Close">${icon("close")}</button></div>
+  ${enroll ? "<p>Connect a test key with a PIN or biometric verification. This replaces code sign-in and signs out all sessions. Save your new recovery code.</p>" + input("password", "Confirm password", "", 128, "password") : ["LABEL", "SUFFIX"].map((k) => input(k, k, data.project.fields[k], 100)).join("")}
+  <p class="error" role="alert"></p><button class="primary">${enroll ? "Register key" : "Save changes"}</button></form>`;
   modal.showModal();
 }
 async function change(action, body = {}) {
-  const personal = [
-    "unlock",
-    "lock",
-    "save",
-    "rotate",
-    "delete",
-    "sync",
-    "favorite",
-  ].includes(action);
-  const started = vaultEpoch;
   const result = await api(action, body);
-  if (personal) {
-    if (started !== vaultEpoch) return;
-    if (action === "lock") {
-      forgetVault();
-      view = "vault";
-    } else {
-      unlocked = true;
-      data.items = result.items;
-      clearTimeout(vaultTimer);
-      vaultTimer = setTimeout(() => {
-        if (unlocked) {
-          forgetVault();
-          shell();
-          api("lock").catch(() => {});
-        }
-      }, 295000);
-    }
-  } else if (!result.name) {
-    signedOut();
-    return;
-  }
-  if (!personal) data = { ...result, items: data?.items || [] };
-  if (result.selected) {
-    selected = result.selected;
-    viewing = true;
-    query = "";
-    view = "vault";
-  }
+  if (!result.name) return signedOut();
+  data = result;
   shell();
+}
+async function keyFlow(purpose, fields) {
+  const run = epoch;
+  const { newPassword, ...proof } = fields;
+  const { ticket, publicKey } = await api("key-begin", { ...proof, purpose });
+  const credential = ["signin", "reset"].includes(purpose)
+    ? await navigator.credentials.get({
+        publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(publicKey),
+      })
+    : await navigator.credentials.create({
+        publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(publicKey),
+      });
+  if (run !== epoch) return;
+  const result = await api("key-finish", {
+    ticket,
+    newPassword,
+    credential: credential.toJSON(),
+  });
+  if (!result.recovery) return change("state");
+  signedOut();
+  root.innerHTML = `<div class="login"><div class="loginbox">${brand}<h1>Save your recovery code</h1><p class="muted">Keep this single-use code offline, separate from your password. Use it with your password to replace a lost key, or with your key to reset a password. It cannot unlock Vaultwarden.</p><code id="recovery"></code><button class="primary" data-a="done">I saved my code</button></div></div>`;
+  $("#recovery").textContent = result.recovery;
 }
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const form = e.target,
-    fields = Object.fromEntries(new FormData(form));
-  const submit = form.querySelector(".primary");
+    fields = Object.fromEntries(new FormData(form)),
+    submit = form.querySelector(".primary");
   submit.disabled = true;
   try {
-    if (form.id === "unlock") {
-      submit.textContent = "Opening Vaultwarden…";
-      await change("unlock", fields);
-    } else if (form.id === "login") {
-      await api("login", fields);
-      await change("state");
-    } else {
-      if (form.id === "projectForm")
-        await change("edit", { revision: data.project.revision, fields });
-      else
-        await change("save", {
-          id: modal.dataset.id || null,
-          ...fields,
-        });
+    if (form.id === "login") {
+      if (fields.method === "totp") {
+        await api("login", fields);
+        await change("state");
+      } else await keyFlow(fields.method, fields);
+    } else if (form.id === "enroll")
+      await keyFlow("enroll", { ...fields, name: data.name });
+    else {
+      await change("edit", { revision: data.project.revision, fields });
       modal.close();
       toast("Changes saved");
     }
   } catch (err) {
-    form.querySelector(".error").textContent = err.message;
-    if (form.id === "login") form.reset();
+    form.querySelector(".error").textContent =
+      err.name === "NotAllowedError"
+        ? "Key request canceled or timed out."
+        : err.message;
+    for (const field of form.querySelectorAll("input[type=password],#code"))
+      field.value = "";
   } finally {
-    if (form.id === "unlock") {
-      submit.textContent = "Unlock personal vault";
-      form.reset();
-    }
     submit.disabled = false;
   }
 });
-document.addEventListener("input", (e) => {
-  if (e.target.type === "search") {
-    query = e.target.value;
-    viewing = false;
-    $(".split").classList.remove("viewing");
-    list();
-  }
+modal.addEventListener("close", () => {
+  if (!modal.open) modal.innerHTML = "";
 });
-document.addEventListener("keydown", (e) => {
-  if (
-    e.key === "/" &&
-    !modal.open &&
-    $("input[type=search]") &&
-    e.target.tagName !== "INPUT"
-  ) {
-    e.preventDefault();
-    $("input[type=search]").focus();
-  }
-});
-function hide() {
-  const el = $(".password.reveal");
-  if (el) {
-    el.textContent = "••••••••••••";
-    el.classList.remove("reveal");
-    $("[data-a=reveal]").outerHTML = btn("reveal", "eye", "Reveal password");
-  }
-}
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) hide();
-  else if (data)
+  if (data && !document.hidden)
     api("check").catch(() => {
       if (data) signedOut();
     });
@@ -415,102 +318,36 @@ document.addEventListener("click", async (e) => {
     $("aside")?.classList.remove("open");
     return;
   }
-  const [a, v] = button.dataset.a.split(":"),
-    id = selected;
+  const [a, v] = button.dataset.a.split(":");
   try {
+    if (a === "done") {
+      signedOut();
+      $("#method").value = "signin";
+      $("#method").onchange();
+      return;
+    }
+    if (a === "openVault") {
+      window.open(
+        "https://127.0.0.1:8443/#/login",
+        "_blank",
+        "noopener,noreferrer",
+      );
+      return;
+    }
     if (a === "menu") return $("aside").classList.toggle("open");
     if (a === "close") return modal.close();
-    if (a === "sync") {
-      await change("sync");
-      toast("Vault synchronized");
-      return;
-    }
-    if (a === "nav" && v === "lock") {
-      forgetVault();
-      view = "vault";
-      shell();
-      await api("lock");
-      return;
-    }
+    if (a === "enroll" || a === "editProject") return openForm(a === "enroll");
     if (a === "nav") {
-      const leavingPersonal =
-        !["vault", "star"].includes(v) && ["vault", "star"].includes(view);
-      if (leavingPersonal) {
-        forgetVault();
-        shell();
-        try {
-          await api("lock");
-        } catch (error) {
-          if (!data) return;
-          toast("Vault unavailable. Personal view cleared.");
-        }
-      }
       view = v;
-      query = "";
-      viewing = false;
-      await change("state");
-      return;
-    }
-    if (a === "item") {
-      selected = v;
-      viewing = true;
-      $(".split").classList.add("viewing");
-      list();
-      return;
-    }
-    if (a === "back") {
-      viewing = false;
-      $(".split").classList.remove("viewing");
-      return;
-    }
-    if (a === "sort") {
-      ordered = !ordered;
-      shell();
-      return;
-    }
-    if (a === "new" || a === "editItem" || a === "editProject")
-      return openForm(a === "editProject", a === "new");
-    if (a === "copy" || a === "reveal") {
-      if (a === "reveal" && $(".password.reveal")) return hide();
-      const text =
-        a === "reveal" || v === "password"
-          ? (await api("reveal", { id })).password
-          : data.items.find((i) => i.id === id)[v];
-      if (selected !== id || !button.isConnected || document.hidden) return;
-      if (a === "copy") {
-        await navigator.clipboard.writeText(text);
-        toast("Copied to clipboard");
-        return;
-      }
-      $(".password").textContent = text;
-      $(".password").classList.add("reveal");
-      button.outerHTML = btn("reveal", "hide", "Hide password");
-      clearTimeout(hideTimer);
-      hideTimer = setTimeout(hide, 12000);
-      return;
-    }
-    if (a === "rotate" || a === "delete") {
-      if (
-        !confirm(
-          a === "rotate"
-            ? "Replace this synthetic password? Unsaved edits will be discarded."
-            : "Delete this synthetic login?",
-        )
-      )
-        return;
-      await change(a, { id: modal.dataset.id });
-      modal.close();
-      toast(a === "rotate" ? "New password generated" : "Login deleted");
-      return;
+      return await change("state");
     }
     if (a === "refresh") {
       await change("state");
       toast("Up to date");
       return;
     }
-    if (a === "favorite") return await change(a, { id });
+
     if (a === "logout") {
-      hide();
       await change(a);
       return;
     }
