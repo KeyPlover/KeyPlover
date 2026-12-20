@@ -75,7 +75,7 @@ window.studio = {
     if (first) return this.join(true);
     if ($("#passkey-login")) return;
     $("#login .muted").outerHTML =
-      `<button id="passkey-login" class="border" type="button">${icon("key", 19)} Sign in with a passkey</button><div class="pk-divider">or use your password</div>`;
+      `<button id="passkey-login" class="border" type="button">${icon("key", 19)} Sign in with a passkey</button><details class="pk-help"><summary>How do I set up a passkey?</summary>Sign in with your password and second factor. Open <strong>Sessions → Add passkey</strong> and follow the prompts on your device.</details><div class="pk-divider">or use your password</div>`;
     const login = $("#login"),
       pk = $("#passkey-login");
     pk.onclick = async () => {
@@ -144,6 +144,58 @@ window.studio = {
       });
     }
   },
+  guide() {
+    if (!data?.showGuide || data.setup || data.passkeys?.length || modal.open)
+      return;
+    modal.innerHTML = `<section class="pk-tour" aria-labelledby="tour-title">
+      <div class="tour-art">${icon("key", 32)}</div>
+      <h2 id="tour-title">Sign in faster with a passkey</h2>
+      <p>Use your fingerprint, face or device PIN next time you sign in to KeyPlover.</p>
+      <ol>
+        <li><b>Give your passkey a name</b><span>Choose a name like “My laptop” and confirm your workspace password.</span></li>
+        <li><b>Follow the two device prompts</b><span>Save your passkey, then verify it once to finish.</span></li>
+        <li><b>Choose “Sign in with a passkey”</b><span>Your personal vault still uses its own master password.</span></li>
+      </ol>
+      <p class="tour-path">In the workspace, go to <strong>Sessions → Add passkey</strong>.</p>
+      <label><input id="hide-guide" type="checkbox" autocomplete="off">Don’t show this again</label>
+      <p role="alert" class="error"></p>
+      <div class="tour-actions"><button type="button" class="border" id="guide-later">Not now</button><button type="button" class="primary" id="guide-start">Set up passkey ${icon("back", 16)}</button></div>
+    </section>`;
+    const tour = modal.querySelector(".pk-tour");
+    const dismiss = async (start) => {
+      if (tour.inert) return;
+      tour.inert = true;
+      try {
+        await api("dismiss-guide", { hide: $("#hide-guide").checked });
+        if (!tour.isConnected) return;
+        data.showGuide = false;
+        modal.close();
+        if (start) this.managePasskey("pkAdd");
+      } catch {
+        tour.inert = false;
+        tour.querySelector(".error").textContent =
+          "Couldn’t save your choice. Try again.";
+      }
+    };
+    $("#guide-start").onclick = () => dismiss(true);
+    $("#guide-later").onclick = () => dismiss(false);
+    const cancel = (e) => {
+      if (!tour.isConnected) return;
+      e.preventDefault();
+      dismiss(false);
+    };
+    modal.addEventListener("cancel", cancel);
+    modal.setAttribute("aria-labelledby", "tour-title");
+    modal.addEventListener(
+      "close",
+      () => {
+        modal.removeEventListener("cancel", cancel);
+        modal.removeAttribute("aria-labelledby");
+      },
+      { once: true },
+    );
+    modal.showModal();
+  },
   passkeyRows(row) {
     return (
       '<p class="eyebrow">Passkeys</p><div class="card">' +
@@ -169,15 +221,19 @@ window.studio = {
       title = add ? "Add passkey" : "Remove passkey";
     const key = data.passkeys?.find((k) => k.id === target);
     modal.innerHTML = `<form autocomplete="off"><div class="between"><h2>${title}</h2><button class="icon" type="button" aria-label="Close" data-a="close">${icon("close")}</button></div>
-    <p class="muted">${add ? "Choose a name you’ll recognize. Your device will ask you to verify twice." : "Removing " + esc(key.label) + " signs out its sessions. Delete the saved passkey on your device separately."} Sign in with your password and second factor within five minutes of this change.</p>
+    <p class="muted">${add ? "Choose a name you’ll recognize. Your device will ask you to verify twice." : "Removing " + esc(key.label) + " signs out its sessions. Delete the saved passkey on your device separately."} For security, start within five minutes of signing in with your password and second factor.</p>
     ${add ? input("label", "Passkey name", "", 48) : ""}${input("password", "Workspace password", "", 128, "password")}
     <p class="error" role="alert"></p><button class="primary">${title}</button></form>`;
     const form = modal.querySelector("form");
+    if (add) {
+      form.elements.label.required = true;
+      form.elements.label.placeholder = "My laptop";
+    }
     this.submit(form, async (fields) => {
       form.elements.password.value = "";
       await this.passkey(add ? "add" : "remove", { ...fields, target });
       modal.close();
-      await change("state");
+      if (!$("#personal")) await change("state");
       toast(add ? "Passkey added" : "Passkey removed");
     });
     modal.showModal();

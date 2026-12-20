@@ -72,3 +72,18 @@ class PasskeyPolicy(unittest.TestCase):
             )
             self.db.execute(sql)
             self.assertEqual(self.pk.inventory(self.db, "tester"), [])
+
+    def test_reminders_are_scoped_to_account_and_session(self):
+        show = self.pk.guide_available
+        dismiss = self.pk.dismiss_guide
+        self.assertTrue(show(self.db, "tester", self.sid))
+        with self.assertRaises(Failure):
+            dismiss(self.db, "tester", self.sid, "false")
+        dismiss(self.db, "tester", self.sid, False)
+        self.assertFalse(show(self.db, "tester", self.sid))
+        self.assertTrue(show(self.db, "tester", "next"))
+        self.db.execute("DELETE FROM sessions")
+        self.assertFalse(self.db.execute("SELECT 1 FROM guide_seen").fetchone())
+        dismiss(self.db, "tester", "next", True)
+        self.assertFalse(show(self.db, "tester", "later"))
+        self.assertTrue(show(self.db, "other", "different"))

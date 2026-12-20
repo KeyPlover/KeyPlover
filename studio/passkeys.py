@@ -23,6 +23,10 @@ LIMIT = 5
 
 
 def setup(db):
+    db.execute("CREATE TABLE IF NOT EXISTS guide_hidden(name TEXT PRIMARY KEY)")
+    db.execute("CREATE TABLE IF NOT EXISTS guide_seen(sid TEXT PRIMARY KEY)")
+    db.execute("""CREATE TRIGGER IF NOT EXISTS forget_guide_session
+        AFTER DELETE ON sessions BEGIN DELETE FROM guide_seen WHERE sid=OLD.id; END""")
     db.execute("""CREATE TABLE IF NOT EXISTS passkeys(
         id BLOB PRIMARY KEY, name TEXT NOT NULL, handle BLOB NOT NULL,
         credential BLOB NOT NULL, counter INTEGER NOT NULL, created INTEGER NOT NULL,
@@ -41,6 +45,22 @@ def setup(db):
            AFTER {event} WHEN {condition} BEGIN
            DELETE FROM passkeys WHERE name=OLD.name;
            END""")
+
+
+def guide_available(db, name, sid):
+    return not db.execute(
+        """SELECT 1 FROM guide_hidden WHERE name=?
+        UNION ALL SELECT 1 FROM guide_seen WHERE sid=?
+        UNION ALL SELECT 1 FROM passkeys WHERE name=? LIMIT 1""",
+        (name, sid, name),
+    ).fetchone()
+
+
+def dismiss_guide(db, name, sid, hide):
+    require(type(hide) is bool, "Invalid preference")
+    db.execute("INSERT OR IGNORE INTO guide_seen VALUES(?)", (sid,))
+    if hide:
+        db.execute("INSERT OR IGNORE INTO guide_hidden VALUES(?)", (name,))
 
 
 def inventory(db, name):

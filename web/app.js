@@ -367,6 +367,7 @@ async function change(action, body = {}) {
   shell();
   if (window.studio && data.setup === "vault") await openVault("register");
   if (window.studio && data.setup === "kit") showKit(null);
+  if (window.studio && !data.setup && action === "state") window.studio.guide();
 }
 async function keyFlow(purpose, fields) {
   const run = epoch;

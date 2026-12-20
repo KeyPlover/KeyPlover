@@ -70,6 +70,7 @@ async function showKit(frame) {
           frame.insertAdjacentHTML("beforebegin", vaultReturn());
         frame.focus();
       }
+      window.studio.guide();
     } catch {
       error.textContent =
         "Couldn’t finish setup. Check your connection and try again.";

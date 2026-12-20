@@ -145,6 +145,9 @@ def custom(db, raw, a, b):
         return {}, sessions.start_session(db, name, now, raw)
     sid, name, role = sessions.session(db, raw, now)
     require(b.get("session") == sid, "Session ended")
+    if a == "dismiss-guide":
+        passkeys.dismiss_guide(db, name, sid, b.get("hide"))
+        return {}, None
     if a == "vault-ready":
         db.execute("UPDATE onboarding SET step='kit' WHERE name=?", (name,))
         return {}, None
@@ -199,6 +202,7 @@ def api(raw, a, body):
         "close-vault",
         "vault-ready",
         "setup-done",
+        "dismiss-guide",
         "invite",
         "create",
     ):
@@ -212,6 +216,9 @@ def api(raw, a, body):
             ).fetchone()
             result["setup"] = row[0] if row else None
             result["passkeys"] = passkeys.inventory(db, result["name"])
+            result["showGuide"] = passkeys.guide_available(
+                db, result["name"], result["sid"]
+            )
     if result.get("project"):
         with team.transaction(DB) as db:
             result["project"]["title"] = db.execute(

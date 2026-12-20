@@ -217,6 +217,9 @@ const formats = {
   ],
 };
 Object.assign(paths, {
+  globe:
+    "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20",
+  user: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M4 21a8 7 0 0 1 16 0",
   note: "M5 3h14v14l-4 4H5z M9 8h6M9 12h6M14 21v-5h5",
   wifi: "M2 8q10-9 20 0M5 12q7-6 14 0M8 16q4-3 8 0M12 20h.1",
   mail: "M3 5h18v14H3z M3 6l9 7 9-7",
@@ -272,27 +275,31 @@ function editor(i, kind = i?.kind || "login", suggestion = "") {
       ? suggestion
       : "https://" + suggestion
     : "";
+  const tagOptions = [
+    ...new Set(items.map((item) => item.tag).filter(Boolean)),
+  ].sort();
   const field = (k, name, max, placeholder, value = i?.[k] || "") =>
-    `<div class="entry"><label for="${k}">${name}</label><input name="${k}" id="${k}" value="${esc(value)}" placeholder="${placeholder}" maxlength="${max}" spellcheck="false"></div>`;
+    `<div class="entry entry-${k}">${icon({ username: "user", site: "globe", tag: "tag" }[k], 17)}<label for="${k}">${name}</label><input name="${k}" id="${k}" ${k === "tag" ? 'list="tag-options"' : ""} value="${esc(value)}" placeholder="${placeholder}" maxlength="${max}" spellcheck="false"></div>`;
   modal.setAttribute("aria-labelledby", "item-heading");
   modal.innerHTML = `<form id="edit" ${kind === "note" ? "data-note" : ""} autocomplete="off">
     <div class="edit-bar">${i ? "<span></span>" : `<button type="button" class="icon" data-a="choose" aria-label="Back to templates">${icon("back")}</button>`}
-    <h2 id="item-heading">${i ? "Edit" : "New"} ${label.toLowerCase()}</h2>
+    <h2 id="item-heading">${i ? "Edit item" : "New item"}</h2>
     <button type="button" class="icon" data-a="cancel" aria-label="Cancel">${icon("close")}</button></div>
     <div class="edit-body">
-    <div class="item-title">${badge(kind)}<input name="title" id="title" aria-label="Title" placeholder="Enter a title" required maxlength="100" value="${esc(i?.title || suggestion)}"></div>
+    <div class="item-title">${badge(kind)}<div class="title-input"><label for="title">${label}</label><input name="title" id="title" aria-label="Title" placeholder="Enter a title" required maxlength="100" value="${esc(i?.title || suggestion)}"></div></div>
     ${
       kind === "note"
         ? ""
         : `<div class="entry-group">
     ${field("username", user, 180, kind === "login" ? "Email or username" : user)}
-    <div class="entry secret-entry"><div><label for="password">${secret}</label><input id="password" type="password" name="password" placeholder="Enter ${secret.toLowerCase()}" autocomplete="new-password" maxlength="256"></div>
+    <div class="entry secret-entry">${icon("lock", 17)}<div><label for="password">${secret}</label><input id="password" type="password" name="password" placeholder="Enter ${secret.toLowerCase()}" autocomplete="new-password" maxlength="256"></div>
     <button type="button" class="icon" aria-label="Show password" data-a="show">${icon("eye")}</button>
-    ${["login", "wifi", "email"].includes(kind) ? '<button type="button" class="generate" data-a="generate">Generate</button>' : ""}</div></div>
+    ${["login", "wifi", "email"].includes(kind) ? `<button type="button" class="generate" data-a="generate">${icon("refresh", 14)} Generate</button>` : ""}</div></div>
     ${kind === "wifi" ? "" : field("site", "Website", 500, "https://example.com", i?.site || site)}`
     }
-    <div class="entry"><label for="notes">${kind === "note" ? "Secure note" : "Notes"}</label><textarea id="notes" name="notes" maxlength="2000" spellcheck="false" placeholder="Add a note…">${esc(i?.notes)}</textarea></div>
-    ${field("tag", "Tag", 40, "Add a tag", i?.tag ?? (view.startsWith("tag:") ? title() : ""))}
+    <div class="entry entry-notes">${icon("note", 17)}<label for="notes">${kind === "note" ? "Secure note" : "Notes"}</label><textarea id="notes" name="notes" maxlength="2000" spellcheck="false" placeholder="Add notes about this item…">${esc(i?.notes)}</textarea></div>
+    ${field("tag", "Tag", 40, tagOptions.length ? "Choose or create a tag" : "Add a tag", i?.tag ?? (view.startsWith("tag:") ? title() : ""))}
+    <datalist id="tag-options">${tagOptions.map((t) => `<option value="${esc(t)}"></option>`).join("")}</datalist>
     ${i ? '<button type="button" class="danger" data-a="delete">Remove item</button>' : ""}
     <p class="error" role="alert"></p></div>
     <div class="edit-foot"><span>${icon("vault", 16)} Personal vault</span><button type="button" class="icon" data-a="cancel">Cancel</button><button class="primary">Save</button></div></form>`;
@@ -378,7 +385,8 @@ document.addEventListener("submit", async (e) => {
     } else {
       fields.title = fields.title.trim();
       if (!fields.title) {
-        form.querySelector(".error").textContent = "Enter a title for this item.";
+        form.querySelector(".error").textContent =
+          "Enter a title for this item.";
         $("#title").focus();
         return;
       }
@@ -479,6 +487,8 @@ document.addEventListener("click", async (e) => {
     }
     if (action === "generate") {
       $("#password").value = generate();
+      $("#edit").dataset.dirty = "true";
+      toast("New password generated");
       conceal();
       return;
     }

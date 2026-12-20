@@ -22,6 +22,8 @@ After verification the native KeyPlover form opens automatically. Choose a synth
 
 ## Workspace passkeys
 
+The setup guide appears after the Emergency Kit or when a member without a passkey signs in. Choose Set up passkey to start directly. Not now skips the current session. Don’t show this again starts unchecked and saves a preference for this account across browsers. A registered passkey also suppresses the guide. If you are in the personal vault, close it to return to the workspace.
+
 Sign in with a workspace password and authenticator code or registered security key. Within five minutes open Sessions → Add passkey, name the credential, confirm the workspace password and follow both browser prompts. Sign out and choose Sign in with a passkey. The device must support discoverable credentials and user verification. The browser must support the WebAuthn JSON methods. Keep your password and second factor available for fallback and management. Each workspace account can register up to five passkeys.
 
 A passkey signs you into the workspace only. The personal vault still requires its own master password. Remove a passkey in Sessions to invalidate its workspace sessions, then remove the saved copy from the device. Password reset, lost-key recovery and account revocation retire passkeys. Restoring an older database may bring back retired credentials. Reconcile revocations offline before reconnecting a restored instance. WebAuthn credentials are tied to the workspace hostname.
