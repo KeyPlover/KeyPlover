@@ -38,7 +38,7 @@ def exercise():
         )
         locked.wait_for()
         Path("/tmp/locked").touch()
-        deadline = time.monotonic() + 140
+        deadline = time.monotonic() + 350
         while not Path("/tmp/finish").exists():
             if time.monotonic() > deadline or not locked.is_visible():
                 raise RuntimeError("lost lock")

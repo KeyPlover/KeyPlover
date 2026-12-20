@@ -1,17 +1,19 @@
 # Security of the experimental lab
 
-No release is supported for real secrets. Use only a disposable local Docker environment you control. Docker administrators, the host, the image supply chain and the controller are trusted. A compromised host can access both services. The controller holds root and unseal material in memory and also exercises the workload login. This is a functional policy test, not independent administrative custody. No external audit has been performed.
+No release is supported for real secrets. Use only a disposable local Docker environment you control. Docker administrators, the host, the image supply chain and the controller are trusted. A compromised host can access both services. The launcher controls all containers. Separate Docker namespaces do not protect against a malicious host administrator. No independent audit has been performed.
 
 ## Boundaries
 
 |Component|Access and limitations|
 |---|---|
-|Vaultwarden|Ephemeral local certificate and data. Registration enabled only for the optional web test. The browser accepts the lab certificate in an isolated context and disables the password breach lookup.|
-|OpenBao|Plain HTTP on its own loopback shared with the controller. Single unseal share. Temporary Raft and audit storage. No external log or backup.|
-|Controller|Creates synthetic credentials and handles both administrative and machine operations. Uses the machine token for reads, with no offline fallback. It can see plaintext.|
-|Consumer|Separate UID, no supplementary groups, fixed executable, closed stdin, minimal environment. Shares the controller's network. Processes receiving plaintext can copy it. Revocation cannot recall data already fetched or stop an existing job.|
+|Vaultwarden and optional browser|Dedicated loopback, ephemeral certificate and data. Registration enabled only for the web test. Chromium accepts the lab certificate and the test disables breach lookup. A visible lock screen does not prove memory erasure.|
+|OpenBao|Plain HTTP on loopback shared with the administrator and, during workload tests, the broker. Single unseal share. Temporary single-node Raft and file audit. No external listener.|
+|Administrator|Runs as UID 1001 in a dedicated container. Holds the root token, unseal material, synthetic fixtures and recovery journal. Uses a private temporary filesystem. It can read all machine values.|
+|Broker|Separate process, mount and PID namespaces. Receives only a narrow AppRole login and expected digest. Its private token is inaccessible to the child. Runs as container root with only UID/GID switching capabilities. No administrative code or storage is mounted.|
+|Consumer|Fixed process under UID 65534, no supplementary groups, closed stdin, minimal environment. Shares the broker network. A child can copy any plaintext delivered to it. Revocation does not stop existing processes.|
+|Custody|Separate loopback with no OpenBao listener. Holds a temporary archive key and two audit samples. The Docker launcher relays snapshots, grants, revocation handles and audit data through memory. Host privileged users are inside this trust boundary.|
 
-The browser checks that the lock screen is visible. This does not independently prove cryptographic erasure. The worker refuses to initialize an already initialized server. Docker's socket is never mounted into a container. Lab logs use Docker's none driver and service state is temporary. Host swap, system diagnostics and crash behavior are outside this guarantee.
+The lab has no offline credential fallback. The administrator refuses an initialized target. It replays only the synthetic recovery records described in [recovery](RECOVERY.md). The Docker socket is never mounted into a container. Lab containers use the Docker none logging driver. Host swap, diagnostics and crash behavior are outside these protections.
 
 ## Cleanup
 

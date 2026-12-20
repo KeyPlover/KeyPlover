@@ -22,9 +22,14 @@ PYTHON = (
 )
 
 
-def docker(*args, check=True, timeout=60):
+def docker(*args, check=True, timeout=60, payload=None):
     return subprocess.run(
-        ["docker", *args], check=check, timeout=timeout, capture_output=True, text=True
+        ["docker", *args],
+        check=check,
+        timeout=timeout,
+        capture_output=True,
+        text=payload is None,
+        input=payload,
     )
 
 
@@ -69,9 +74,9 @@ def wait_for(browser, marker):
     raise RuntimeError("web vault timeout")
 
 
-def demo(web):
+def demo(web, environment):
     prefix = "keyplover-" + secrets.token_hex(6)
-    print("Starting", prefix, flush=True)
+    print("Starting", prefix, "for demo/" + environment, flush=True)
 
     def start(name, *args, network="none"):
         full = prefix + "-" + name
@@ -116,18 +121,94 @@ def demo(web):
             "sh",
             "/init.sh",
         )
-        bao = start(
-            "bao",
-            "--tmpfs",
-            "/lab:uid=100,gid=1000,mode=0700",
-            "-v",
-            f"{LAB / 'bao.hcl'}:/config.hcl:ro",
-            "--entrypoint",
-            "bao",
-            BAO,
-            "server",
-            "-config=/config.hcl",
-        )
+
+        def service(name, modules, network="none", broker=False):
+            mounts = []
+            for module in ("common", *modules):
+                mounts.extend(
+                    ["-v", f"{LAB / (module + '.py')}:/app/lab/{module}.py:ro"]
+                )
+            uid = 0 if broker else 1001
+            permissions = ["--cap-add=SETUID", "--cap-add=SETGID"] if broker else []
+            return start(
+                name,
+                "--env",
+                "KP_LAB_ENV=" + environment,
+                "--read-only",
+                "--cap-drop=ALL",
+                *permissions,
+                "--user",
+                f"{uid}:{uid}",
+                "--tmpfs",
+                f"/private:mode=0700,uid={uid},gid={uid}",
+                *mounts,
+                PYTHON,
+                "sleep",
+                "480",
+                network=network,
+            )
+
+        admin = service("admin", ["admin", "configuration"])
+        custody = service("custody", ["custody"])
+
+        def server(name):
+            return start(
+                name,
+                "--tmpfs",
+                "/lab:uid=100,gid=1000,mode=0700",
+                "-v",
+                f"{LAB / 'bao.hcl'}:/config.hcl:ro",
+                "--entrypoint",
+                "bao",
+                BAO,
+                "server",
+                "-config=/config.hcl",
+                network="container:" + admin,
+            )
+
+        def broker(name):
+            return service(
+                name, ["worker", "consumer"], network="container:" + admin, broker=True
+            )
+
+        def invoke(container, module, action, data=b""):
+            code = (
+                "import sys,runpy;sys.path.insert(0,'/app');runpy.run_module('lab."
+                + module
+                + "',run_name='__main__')"
+            )
+            result = docker(
+                "exec",
+                "-i",
+                container,
+                "python",
+                "-I",
+                "-B",
+                "-c",
+                code,
+                action,
+                check=False,
+                timeout=110,
+                payload=data,
+            )
+            if result.returncode:
+                raise RuntimeError(
+                    f"{module}/{action} failed: "
+                    + result.stderr.decode(errors="replace")[:100]
+                )
+            return result.stdout
+
+        def control(action, data=b""):
+            return invoke(admin, "admin", action, data)
+
+        def exercise(client):
+            return invoke(client, "worker", "run", control("issue"))
+
+        def collect(node, phase):
+            raw = docker("exec", node, "cat", "/lab/audit.jsonl", payload=b"").stdout
+            return invoke(custody, "custody", phase, raw)
+
+        bao = server("bao")
         ready(vault)
         print("PASS  stock Vaultwarden ready on separate loopback", flush=True)
         if web:
@@ -140,40 +221,56 @@ def demo(web):
                 f"{WEB / 'locked.py'}:/locked.py:ro",
                 BROWSER,
                 "sleep",
-                "240",
+                "420",
                 network="container:" + vault,
             )
             docker("exec", "-d", browser, "python", "-B", "/locked.py")
             wait_for(browser, "locked")
             print("PASS  synthetic web vault created and locked", flush=True)
-        client = start(
-            "client",
-            "--read-only",
-            "--cap-drop=ALL",
-            "--cap-add=SETUID",
-            "--cap-add=SETGID",
-            "-v",
-            f"{LAB / 'worker.py'}:/app/worker.py:ro",
-            "-v",
-            f"{LAB / 'consumer.py'}:/app/consumer.py:ro",
-            PYTHON,
-            "sleep",
-            "180",
-            network="container:" + bao,
+        control("init")
+        client = broker("broker")
+        handle = exercise(client)
+        print(
+            "PASS  isolated bootstrap, one-use AppRole, scoped reads and child credential isolation",
+            flush=True,
         )
-        result = docker(
-            "exec",
-            client,
-            "python",
-            "-I",
-            "-B",
-            "/app/worker.py",
-            check=False,
-            timeout=90,
+        control("revoke", handle)
+        invoke(client, "worker", "denied")
+        print("PASS  revocation blocks launch", flush=True)
+        control("stage")
+        control("revoke", exercise(client))
+        control("resume")
+        control("revoke", exercise(client))
+        control("rollback")
+        control("revoke", exercise(client))
+        print(
+            "PASS  interrupted publish, stale CAS, idempotent retry and credential-safe rollback",
+            flush=True,
         )
-        print(result.stdout, end="")
-        if result.returncode:
-            raise RuntimeError("workload checks failed")
+        docker("container", "rm", "--force", client)
+        archive = invoke(custody, "custody", "save", control("snapshot"))
+        control("rotate")
+        checkpoint = collect(bao, "before")
+        docker("container", "rm", "--force", "--volumes", bao)
+        target = server("restore")
+        control("restore", invoke(custody, "custody", "open", archive))
+        print(
+            "PASS  fresh Raft restore, truncated archive rejection and post-snapshot revocation replay",
+            flush=True,
+        )
+        control("checkpoint", checkpoint)
+        client = broker("recovered")
+        control("revoke", exercise(client))
+        invoke(client, "worker", "denied")
+        exercise(client)
+        collect(target, "after")
+        print(
+            "PASS  restored access boundaries and matching audit events from both servers",
+            flush=True,
+        )
+        control("seal")
+        invoke(client, "worker", "sealed")
+        print("PASS  sealed backend prevents a new launch")
         ready(vault)
         if web:
             docker("exec", browser, "touch", "/tmp/finish")
@@ -194,11 +291,47 @@ def demo(web):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["pull", "demo"])
+    parser.add_argument("command", choices=["pull", "plan", "demo"])
     parser.add_argument(
         "--web", action="store_true", help="include the Chromium lock check"
     )
+    parser.add_argument(
+        "--environment",
+        choices=["dev", "staging"],
+        default="dev",
+        help="choose the synthetic configuration",
+    )
     args = parser.parse_args()
+    if args.command == "plan":
+        from lab.admin import fixture
+        from lab.configuration import preview, rollback
+
+        initial = fixture()
+        changed = fixture("updated = 🪶\n")
+        reverted = rollback(initial, changed)
+        rows = [
+            ("import", {}, initial),
+            ("update", initial, changed),
+            ("rollback", changed, reverted),
+        ]
+        print(
+            json.dumps(
+                {
+                    "project": "demo",
+                    "environment": args.environment,
+                    "dry_run": True,
+                    "changes": [
+                        {
+                            "operation": op,
+                            "fields": preview(live, json.dumps(candidate)),
+                        }
+                        for op, live, candidate in rows
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return
     if os.getenv("DOCKER_HOST") and not os.environ["DOCKER_HOST"].startswith("unix://"):
         raise RuntimeError("remote Docker hosts are unsupported")
     endpoint = docker(
@@ -219,7 +352,7 @@ def main():
             # Do not forward Docker client proxy settings to the lab.
             os.environ.pop("DOCKER_CONTEXT", None)
             os.environ.update(DOCKER_HOST=endpoint, DOCKER_CONFIG=config)
-            demo(args.web)
+            demo(args.web, args.environment)
     elif args.web:
         print("Building the optional browser test image", flush=True)
         docker("build", "-t", BROWSER, str(WEB), timeout=900)
