@@ -28,3 +28,52 @@ function emergencyKit(name, hardware) {
     page.remove();
   }
 }
+
+// Keep the unlocked document in place. Only a fixed status crosses origins.
+async function showKit(frame) {
+  const panel = document.createElement("section");
+  panel.className = "login kit-stage";
+  panel.innerHTML = `<div class="loginbox onboarding">${setupHeader(4)}
+    <h1>Save your Emergency Kit</h1>
+    <p class="setup-intro">Your vault is ready. Save a copy of your sign-in details somewhere safe, away from this device.</p>
+    <div class="kit-summary"><strong>KeyPlover Emergency Kit</strong><br>
+    Workspace address, account name and verification method<br>
+    <span class="muted">Write in your vault email and backup locations by hand. Passwords and keys are left blank.</span></div>
+    <button class="primary" id="printKit">Print or save as PDF</button>
+    <button class="border" id="continueSetup">${frame ? "Enter my vault" : "Go to workspace"}</button>
+    <p class="error" role="alert"></p>
+    <p class="verify-note">Print another copy anytime from Sessions. This sheet alone cannot unlock your vault.</p></div>`;
+  $(".shell").inert = true;
+  root.append(panel);
+  const next = $("#continueSetup");
+  $("#printKit").onclick = () => emergencyKit(data.name, data.keys.length > 0);
+  $("#printKit").focus();
+  next.disabled = true;
+  const error = panel.querySelector(".error");
+  try {
+    if (frame) await api("vault-ready");
+  } catch {
+    error.textContent = "Couldn’t save setup progress. Continue to retry.";
+  }
+  next.disabled = false;
+  next.onclick = async () => {
+    next.disabled = true;
+    try {
+      await api("setup-done");
+      if (!panel.isConnected) return;
+      data.setup = null;
+      panel.remove();
+      $(".shell").inert = false;
+      if (frame) {
+        $(".workspace").classList.remove("setup-flow");
+        if (!$(".vault-return"))
+          frame.insertAdjacentHTML("beforebegin", vaultReturn());
+        frame.focus();
+      }
+    } catch {
+      error.textContent =
+        "Couldn’t finish setup. Check your connection and try again.";
+      next.disabled = false;
+    }
+  };
+}

@@ -108,11 +108,79 @@ const vault = (() => {
     });
     if (!response.ok) throw Error("Vault request failed");
     const payload = await response.text();
+    if (
+      path === "/identity/accounts/register/send-verification-email" &&
+      !payload.startsWith('"')
+    )
+      return payload;
     return payload ? JSON.parse(payload) : null;
   }
   function lock() {
     serial++;
     session = null;
+  }
+  // Pinned server's no-SMTP registration protocol. Reuse its type-2
+  // wrapping format and derive the password proof entirely in this frame.
+  async function register(email, password) {
+    lock();
+    const run = serial;
+    email = email.trim().toLowerCase();
+    require(email && password.length >= 16 && password.length <= 256);
+    const path = "/identity/accounts/register/";
+    const emailVerificationToken = await api(
+      path + "send-verification-email",
+      "POST",
+      {
+        email,
+        name: null,
+        receiveMarketingEmails: false,
+      },
+    );
+    require(
+      typeof emailVerificationToken === "string" && emailVerificationToken,
+    );
+    const kdf = { iterations: 600000, kdfType: 0 };
+    const master = new Uint8Array(
+      await derive(bytes(password), bytes(email), kdf.iterations),
+    );
+    const user = random(64);
+    let pkcs8;
+    try {
+      const pair = await subtle.generateKey(
+        {
+          name: "RSA-OAEP",
+          modulusLength: 2048,
+          publicExponent: new Uint8Array([1, 0, 1]),
+          hash: "SHA-256",
+        },
+        true,
+        ["encrypt", "decrypt"],
+      );
+      pkcs8 = new Uint8Array(await subtle.exportKey("pkcs8", pair.privateKey));
+      const masterKeyWrappedUserKey = await seal(await stretch(master), user);
+      const encryptedPrivateKey = await seal(await keys(user), pkcs8);
+      const publicKey = b64(await subtle.exportKey("spki", pair.publicKey));
+      const masterPasswordAuthenticationHash = b64(
+        await derive(master, bytes(password), 1),
+      );
+      require(run === serial);
+      await api(path + "finish", "POST", {
+        email,
+        emailVerificationToken,
+        masterPasswordHint: "",
+        userAsymmetricKeys: { publicKey, encryptedPrivateKey },
+        masterPasswordAuthentication: {
+          salt: email,
+          kdf,
+          masterPasswordAuthenticationHash,
+        },
+        masterPasswordUnlock: { salt: email, kdf, masterKeyWrappedUserKey },
+      });
+    } finally {
+      master.fill(0);
+      user.fill(0);
+      pkcs8?.fill(0);
+    }
   }
   async function unlock(email, password) {
     lock();
@@ -281,5 +349,5 @@ const vault = (() => {
       s.token,
     );
   }
-  return { unlock, read, save, remove, lock };
+  return { register, unlock, read, save, remove, lock };
 })();

@@ -152,6 +152,7 @@ function resetTimer() {
   if (account) idle = setTimeout(lock, 240000);
 }
 function lock() {
+  document.body.classList.remove("desk");
   generation++;
   clearTimeout(idle);
   clearTimeout(mask);
@@ -163,7 +164,17 @@ function lock() {
   modal.close();
   modal.innerHTML = "";
   $("#toast").textContent = "";
-  root.innerHTML = `<div class="login"><form class="loginbox" id="unlock" autocomplete="off">${brand}<h1>Personal vault</h1><p class="muted">${vault.preview ? "Preview closed. Reopen with fresh synthetic items." : "Unlock your synthetic Vaultwarden account in this browser."}</p>${vault.preview ? "" : '<label class="fieldlabel" for="email">Vault email</label><input id="email" name="email" type="email" required maxlength="160"><label class="fieldlabel" for="master">Vault master password</label><input id="master" name="master" type="password" required maxlength="256" autocomplete="off">'}<p class="error" role="alert"></p><button class="primary">${icon("lock")} ${vault.preview ? "Restart preview" : "Unlock vault"}</button><small>Isolated lab · Use invented data only</small></form></div>`;
+  root.innerHTML = `<div class="login"><form class="loginbox" id="unlock" autocomplete="off">${brand}<h1>Personal vault</h1><p class="muted">${vault.preview ? "Preview closed. Reopen with fresh synthetic items." : "Use your vault email and separate master password."}</p>${vault.preview ? "" : '<label class="fieldlabel" for="email">Vault email</label><input id="email" name="email" type="email" required maxlength="160"><label class="fieldlabel" for="master">Vault master password</label><input id="master" name="master" type="password" required maxlength="256" autocomplete="off">'}<p class="error" role="alert"></p><button class="primary">${icon("lock")} ${vault.preview ? "Restart preview" : "Unlock vault"}</button><small>Isolated lab · Use invented data only</small></form></div>`;
+  if (setupOrigin) {
+    const back = document.createElement("button");
+    back.className = "border";
+    back.type = "button";
+    back.textContent = "Back to vault creation";
+    back.onclick = () => {
+      if (!busy) createVaultForm();
+    };
+    $("#unlock").append(back);
+  }
 }
 async function refresh(run) {
   const next = await vault.read();
@@ -224,7 +235,20 @@ document.addEventListener("submit", async (e) => {
   busy = true;
   form.querySelector(".primary").disabled = true;
   try {
-    if (form.id === "unlock") {
+    if (form.id === "unlock" || form.id === "createVault") {
+      if (form.id === "createVault") {
+        if (fields.master !== fields.repeat) {
+          form.querySelector(".error").textContent =
+            "The master passwords don’t match.";
+          $("#repeat").focus();
+          return;
+        }
+        form.querySelector(".error").textContent = "";
+        form.querySelector(".primary").textContent = "Encrypting your vault…";
+        await vault.register(fields.email, fields.master);
+        if (run !== generation) return;
+        form.dataset.created = "true";
+      }
       form.reset();
       await vault.unlock(fields.email, fields.master);
       if (run !== generation) {
@@ -232,7 +256,12 @@ document.addEventListener("submit", async (e) => {
         return;
       }
       account = fields.email || "Alice";
+      document.body.classList.remove("desk");
       await refresh(run);
+      if (run === generation && setupOrigin) {
+        window.parent.postMessage("kp:vault-ready", setupOrigin);
+        setupOrigin = null;
+      }
     } else {
       fields.title = fields.title.trim();
       if (!fields.title) throw Error();
@@ -243,7 +272,16 @@ document.addEventListener("submit", async (e) => {
     }
   } catch {
     if (run === generation) {
-      if (form.id === "unlock") {
+      if (form.id === "createVault") {
+        if (form.dataset.created) {
+          lock();
+          $(".error").textContent = "Vault created. Unlock it to finish setup.";
+        } else {
+          form.querySelector(".primary").textContent = "Create encrypted vault";
+          form.querySelector(".error").textContent =
+            "Couldn’t create the vault. If you already registered this email, choose I already have a vault. Otherwise check the address and your session.";
+        }
+      } else if (form.id === "unlock") {
         lock();
         $(".error").textContent =
           "Unlock failed. Check your lab account and supported encryption settings.";
@@ -393,5 +431,18 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) conceal();
 });
 window.addEventListener("pagehide", lock);
+let setupOrigin = null;
 lock();
+if (
+  !vault.preview &&
+  window.parent !== window &&
+  location.hash.startsWith("#create=")
+) {
+  const origin = decodeURIComponent(location.hash.slice(8));
+  history.replaceState(null, "", location.pathname);
+  if (origin.startsWith("https://") && new URL(origin).origin === origin) {
+    setupOrigin = origin;
+    createVaultForm();
+  }
+}
 if (vault.preview) $("#unlock").requestSubmit();

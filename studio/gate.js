@@ -8,7 +8,11 @@
     body: JSON.stringify({ ticket }),
   });
   if (!res.ok) throw Error();
-  location.replace(route === "login" ? "/kp/index.html" : "/#/register");
+  const { workspace } = await res.json();
+  location.replace(
+    "/kp/index.html" +
+      (route === "login" ? "" : "#create=" + encodeURIComponent(workspace)),
+  );
 })().catch(
   () =>
     (document.body.textContent = "Close this view and open the vault again."),

@@ -1,11 +1,10 @@
-# KeyPlover Studio 0.2.0-alpha.2
+# KeyPlover Studio 0.3.0-alpha.1
 
 This pre-release is for isolated testing with synthetic credentials only.
 
-- Setup now shows a compact step count and a single progress bar.
-- Studio can open and create personal vaults in Firefox. Chromium retains its credentialless frame. Both paths use the separate vault origin, sandbox and session-bound access checks.
-- Closing the vault revokes vault grants for that workspace session, including other tabs.
+- Follow four steps in KeyPlover to create a workspace account, enroll an authenticator, create or unlock a personal vault and print an Emergency Kit.
+- The browser generates and wraps the vault keys on the dedicated vault origin. The workspace receives a completion signal after a successful unlock and sync.
+- Print the one-page Emergency Kit or save it as a PDF. Record the manual authenticator key offline during step two. Passwords, keys and vault email stay off the generated sheet.
+- Resume interrupted setup after sign-in. Existing members can create a vault from Personal vault without repeating workspace enrollment.
 
-Use dedicated sibling HTTPS hosts and a separate browser profile per tester. Firefox uses normal origin storage. See the [Studio guide](README.md) for deployment requirements. The loopback lab still requires Chromium.
-
-No database migration or reset is needed. After an upgrade, sign in again with your existing workspace account and authenticator. Choose **Create personal vault** once with a separate synthetic email and master password. Then close setup and choose **Open vault**.
+See the [Studio guide](README.md) for private HTTPS hosting and browser requirements. Use a separate profile per tester. This prototype has not undergone independent security review.

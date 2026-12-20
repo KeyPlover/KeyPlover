@@ -1,7 +1,7 @@
 "use strict";
 function setupHeader(step) {
-  return `<div class="setup-heading">${brand}<span>Step ${step} of 3</span></div>
-    <div class="setup-progress" role="progressbar" aria-label="Workspace setup" aria-valuemin="0" aria-valuemax="3" aria-valuenow="${step}"></div>`;
+  return `<div class="setup-heading">${brand}<span>Step ${step} of 4</span></div>
+    <div class="setup-progress" role="progressbar" aria-label="Workspace setup" aria-valuemin="0" aria-valuemax="4" aria-valuenow="${step}"></div>`;
 }
 
 function setupField(name, label, type, hint = "", max = 128) {
@@ -126,20 +126,14 @@ window.studio = {
     <img width="196" height="196" alt="Authenticator QR code" src="${qr}">
     <details><summary>Enter a setup key manually</summary><code id="recovery">${esc(secret)}</code></details>
     <button class="border kit-button" type="button" id="printBackup">Print emergency kit / Save PDF</button>
-    <p class="setup-help">To back up your authenticator, write the manual setup key on the printed sheet now. It won’t be shown again. The PDF leaves secrets blank.</p>
+    <p class="setup-help">Save the manual setup key offline now. It won’t appear again. You can print your Emergency Kit here or after vault creation.</p>
     <label class="fieldlabel" for="code">Six-digit code</label><input id="code" name="code" required inputmode="numeric" pattern="[0-9]{6}" maxlength="6">
-    <p class="error" role="alert"></p><button class="primary">Verify and sign in</button></form></div>`;
+    <p class="error" role="alert"></p><button class="primary">Verify and create vault</button></form></div>`;
       $("#printBackup").onclick = () => emergencyKit(fields.name, false);
       this.submit($("form"), async ({ code }) => {
         await api("finish", { ticket, code });
         history.replaceState(null, "", "/");
-        document.title = "Workspace ready · KeyPlover";
-        root.innerHTML = `<div class="login"><div class="loginbox onboarding">${setupHeader(3)}<h1>Your workspace is ready</h1><p class="muted">Your authenticator is connected. Next, create a personal vault with a separate synthetic email and master password.</p>
-        <button class="primary" id="continueSetup">Continue to personal vault</button>
-        <button class="border kit-button" id="printKit">Print emergency kit / Save PDF</button>
-        <p class="setup-help">You can print another copy from Sessions. Passwords and authenticator keys are never included.</p></div></div>`;
-        $("#printKit").onclick = () => emergencyKit(fields.name, false);
-        $("#continueSetup").onclick = () => location.reload();
+        location.reload();
       });
     });
   },

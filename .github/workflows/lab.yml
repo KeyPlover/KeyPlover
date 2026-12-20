@@ -11,6 +11,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tests -v
+      - run: node --test tests/studio_registration.mjs
       - run: ./kplo validate
       - run: ./kplo plan --environment staging
       - run: ./kplo pull --web

@@ -33,6 +33,9 @@ os.umask(0o077)
 def initialize():
     if DB.exists():
         with team.transaction(DB) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS onboarding(name TEXT PRIMARY KEY, step TEXT)"
+            )
             db.execute("DELETE FROM sessions")
             db.execute("DELETE FROM challenges")
             db.execute("DELETE FROM passes")
@@ -54,6 +57,7 @@ def initialize():
             "CREATE TABLE passes(hash BLOB PRIMARY KEY,sid TEXT,expires INT,redeemed INT)"
         )
         db.execute("CREATE TABLE project(title TEXT)")
+        db.execute("CREATE TABLE onboarding(name TEXT PRIMARY KEY, step TEXT)")
     path.rename(DB)
 
 
@@ -132,11 +136,18 @@ def custom(db, raw, a, b):
         db.execute("INSERT INTO members VALUES(?,?,NULL,NULL,0)", (name, role))
         db.execute("INSERT INTO login VALUES(?,?,?,0,0)", (name, salt, pw))
         db.execute("INSERT INTO bindings VALUES(?,?)", (name, factor))
+        db.execute("INSERT INTO onboarding VALUES(?, 'vault')", (name,))
         db.execute("DELETE FROM offers WHERE pending=?", (digest(b["ticket"]),))
         access.log(db, issuer, "enroll", "allowed", None, name + "/" + role)
         return {}, sessions.start_session(db, name, now, raw)
     sid, name, role = sessions.session(db, raw, now)
     require(b.get("session") == sid, "Session ended")
+    if a == "vault-ready":
+        db.execute("UPDATE onboarding SET step='kit' WHERE name=?", (name,))
+        return {}, None
+    if a == "setup-done":
+        db.execute("DELETE FROM onboarding WHERE name=?", (name,))
+        return {}, None
     if a == "close-vault":
         db.execute("DELETE FROM passes WHERE sid=?", (sid,))
         return {}, None
@@ -175,10 +186,26 @@ def api(raw, a, body):
     # All account lookup paths share one identity, challenge and lockout bucket.
     if a in ("prepare", "login", "key-begin") and "name" in body:
         body = {**body, "name": access.account_name(body["name"])}
-    if a in ("welcome", "prepare", "finish", "pass", "close-vault", "invite", "create"):
+    if a in (
+        "welcome",
+        "prepare",
+        "finish",
+        "pass",
+        "close-vault",
+        "vault-ready",
+        "setup-done",
+        "invite",
+        "create",
+    ):
         with team.transaction(DB) as db:
             return custom(db, raw, a, body)
     result, cookie = sessions.request(DB, raw, a, body, "https://" + HOST)
+    if a == "state" and result.get("name"):
+        with team.transaction(DB) as db:
+            row = db.execute(
+                "SELECT step FROM onboarding WHERE name=?", (result["name"],)
+            ).fetchone()
+            result["setup"] = row[0] if row else None
     if result.get("project"):
         with team.transaction(DB) as db:
             result["project"]["title"] = db.execute(
@@ -269,7 +296,11 @@ class Web(Handler):
             require(type(b) is dict, "Invalid request")
             if host == VAULT:
                 require(self.path == "/redeem", "Denied")
-                return self.reply(200, b"{}", cookie=valid_pass(b["ticket"], True))
+                return self.reply(
+                    200,
+                    json.dumps({"workspace": "https://" + HOST}).encode(),
+                    cookie=valid_pass(b["ticket"], True),
+                )
             require(self.path.startswith("/api/"), "Denied")
             result, cookie = api(self.cookie(), self.path[5:], b)
             self.reply(200, json.dumps(result).encode(), cookie=cookie)

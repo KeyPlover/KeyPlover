@@ -1459,12 +1459,19 @@ textarea {
   content: "";
   display: block;
   height: 100%;
-  width: 33.333%;
+  width: 25%;
   background: #8ce2c4;
   border-radius: inherit;
 }
-.setup-progress[aria-valuenow="2"]::before { width: 66.667%; }
-.setup-progress[aria-valuenow="3"]::before { width: 100%; }
+.setup-progress[aria-valuenow="2"]::before {
+  width: 50%;
+}
+.setup-progress[aria-valuenow="3"]::before {
+  width: 75%;
+}
+.setup-progress[aria-valuenow="4"]::before {
+  width: 100%;
+}
 .desk .onboarding h1 {
   margin: 0 0 7px;
   font-size: clamp(21px, 4vw, 25px);
@@ -1539,4 +1546,30 @@ textarea {
     font-size: 17px;
     gap: 7px;
   }
+}
+
+.desk .workspace.setup-flow {
+  height: 100dvh;
+}
+.desk .setup-flow #personal {
+  height: 100%;
+  display: block;
+}
+.desk .kit-stage {
+  position: fixed;
+  inset: 0;
+  background: #191b20;
+  z-index: 20;
+}
+.kit-stage .kit-summary {
+  margin: 20px 0 0;
+  padding: 16px;
+  background: #1c1e24;
+  border: 1px solid #41454f;
+  border-radius: 10px;
+  line-height: 1.6;
+  font-size: 13px;
+}
+.kit-stage .kit-summary strong {
+  color: #8ce2c4;
 }

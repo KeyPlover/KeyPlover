@@ -95,12 +95,38 @@ async function openVault(route) {
       (route === "login" ? "kp/index.html" : "#/register");
   if (new URL(target).origin === location.origin)
     throw Error("The vault needs a separate origin.");
+  const creating = window.studio && route !== "login";
   $(".shell").classList.add("focused");
+  $(".workspace").classList.toggle("setup-flow", !!creating);
   $(".workspace").innerHTML =
-    (route === "login"
-      ? `<div class="vault-return">${btn("menu", "menu", "Workspace menu")}<button data-a="closeVault" title="Close vault and return to workspace" aria-label="Close vault">${brand}${icon("back", 16)}</button></div>`
-      : `<header><div class="row">${btn("menu", "menu", "Menu", "icon")}${brand}<span class="vaultLabel">Personal vault</span></div><button class="border" data-a="closeVault">${icon("lock")} Close setup</button></header>`) +
+    (creating
+      ? ""
+      : route === "login"
+        ? vaultReturn()
+        : `<header><div class="row">${btn("menu", "menu", "Menu", "icon")}${brand}<span class="vaultLabel">Personal vault</span></div><button class="border" data-a="closeVault">${icon("lock")} Close setup</button></header>`) +
     `<iframe id="personal" ${isolated ? "credentialless" : ""} referrerpolicy="no-referrer" title="KeyPlover personal vault" allow="clipboard-write" sandbox="allow-scripts allow-same-origin allow-forms" src="${target}"></iframe>`;
+  if (creating) {
+    const frame = $("#personal");
+    const origin = new URL(target).origin;
+    if (!data.setup) {
+      frame.insertAdjacentHTML("beforebegin", vaultReturn());
+    }
+    function receive(event) {
+      if (
+        !frame.isConnected ||
+        event.source !== frame.contentWindow ||
+        event.origin !== origin ||
+        event.data !== "kp:vault-ready"
+      )
+        return;
+      window.removeEventListener("message", receive);
+      showKit(frame);
+    }
+    window.addEventListener("message", receive);
+  }
+}
+function vaultReturn() {
+  return `<div class="vault-return">${btn("menu", "menu", "Workspace menu")}<button data-a="closeVault" title="Close vault and return to workspace" aria-label="Close vault">${brand}${icon("back", 16)}</button></div>`;
 }
 function shell() {
   if (!data) return;
@@ -147,7 +173,7 @@ const actionButton = (action, label, cls = "border") =>
   `<button class="${cls}" data-a="${action}">${label}</button>`;
 function page() {
   if (view === "vault")
-    return `<div class="card unlock"><span class="mark big key">${icon("key")}</span><p class="eyebrow">Personal · Vaultwarden</p><h1>Your personal vault</h1><p class="muted">New here? Create a vault with a test email and a separate master password. Then close setup and choose Open vault.</p><div class="row wrap"><button class="primary" data-a="registerVault">Create personal vault</button><button class="border" data-a="openVault">Open vault ${icon("key", 16)}</button></div><p class="foot">Closing the vault ends this view. Vault activity won’t extend the five-minute workspace timer.</p></div>`;
+    return `<div class="card unlock"><span class="mark big key">${icon("key")}</span><p class="eyebrow">Personal · Encrypted</p><h1>Your personal vault</h1><p class="muted">Open your encrypted logins with your vault email and master password. If this is your first visit, create a personal vault.</p><div class="row wrap"><button class="primary" data-a="openVault">Open vault ${icon("key", 16)}</button><button class="border" data-a="registerVault">Create personal vault</button></div><p class="foot">Closing the vault ends this view. Vault activity won’t extend the five-minute workspace timer.</p></div>`;
   const p = data.project,
     can = (a) => data.permissions.includes(a);
   const heading = (h, t) => `<h1>${h}</h1><p class="muted">${t}</p>`;
@@ -337,6 +363,8 @@ async function change(action, body = {}) {
   if (!result.name) return signedOut();
   data = result;
   shell();
+  if (window.studio && data.setup === "vault") await openVault("register");
+  if (window.studio && data.setup === "kit") showKit(null);
 }
 async function keyFlow(purpose, fields) {
   const run = epoch;
